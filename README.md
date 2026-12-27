@@ -2,7 +2,7 @@
 
 给自己用的多币种收据账本。用 iPhone 分享账单照片、订单确认邮件截图，或输入「咖啡 35 元」。Kai 识别成功后直接入账，金额、币种、分类和支付状态都能事后修改。账本、图片和设置保存在你部署的机器上。
 
-[云端部署](#cloud) · [Mac + Tailscale](#mac) · [iPhone 快捷指令](docs/iphone.md) · [验证入账](#verify) · [更新与备份](#maintenance) · [常见问题](#faq)
+[云端部署](#cloud) · [自动部署](#auto-deploy) · [Mac + Tailscale](#mac) · [iPhone 快捷指令](docs/iphone.md) · [验证入账](#verify) · [更新与备份](#maintenance) · [常见问题](#faq)
 
 ## 选择部署方式
 
@@ -76,6 +76,76 @@ docker compose logs --tail=50 kai caddy
 - 修改 `.env` 后执行 `docker compose up -d` 让新配置生效。只执行 `restart` 不会重新加载容器环境变量。
 - 需要停机时执行 `docker compose stop`，再次启动用 `docker compose up -d`。两个服务都配置了 `unless-stopped`。
 - 账本、证书及 Caddy 配置分别保存在 `kai_data`、`caddy_data`、`caddy_config` 命名卷中。实际卷名通常带 Compose 项目前缀。保留项目目录名和项目名，避免误连到新的空卷。**不要运行 `docker compose down -v`，它会删除这些卷。** [Docker 数据卷说明](https://docs.docker.com/engine/storage/volumes/)
+
+<a id="auto-deploy"></a>
+
+## 可选 · 推送到 GitHub 后自动更新云端
+
+适合已经按上面步骤运行 Kai 的 Ubuntu 服务器，包括 AWS Lightsail。**只需在服务器安装一次**。此后推送或合并到 `main`，GitHub Actions 自动运行测试，服务器约每两分钟检查一次。测试通过后，服务器自行备份并更新 Kai。单独使用 Mac 或希望手动升级时，跳过这一节。
+
+### 启用前检查
+
+- 使用自己信任的公开 GitHub 仓库，`origin` 指向它的 HTTPS 地址，服务器检出 `main`。如需控制上线时机，请用自己的 fork，启用 Actions，并在自己的 `main` 推送一次。直接跟踪上游仓库会自动接受上游通过测试的更新。
+- 请限制谁能写入 `main`，并审核代码、Dockerfile 和工作流变更。能把代码合入该分支的人可以改变线上程序，程序能够访问账本和 API 密钥。建议开启分支保护。无需向 GitHub 上传生产密钥、安装自托管运行器或放宽 SSH 防火墙。
+- 使用原部署用户、目录、`.env` 和默认 Compose 项目及命名卷。需要 systemd、Git、Python 3.9+ 和 Docker Compose v2。定时服务以该用户运行，需要该用户能免交互执行 `sudo -n docker`。Docker 管理权限等同于主机管理员权限，请只在受信任的账号上启用。
+- 服务器需能主动访问 GitHub、GitHub API 及 Docker 镜像源。第一次启用前，建议另存一份[异机备份](#maintenance)。确保磁盘有空间存放镜像、构建缓存和多份完整数据备份。
+
+### 一次性安装
+
+连接服务器 SSH，进入原项目目录。若不确定位置，先运行 `sudo docker compose ls`，查看 `CONFIG FILES` 列。下文假设项目在 `~/kai-the-cashier`。
+
+```sh
+cd ~/kai-the-cashier
+git status -sb
+git remote get-url origin
+sudo docker compose ps
+```
+
+确认在 `main`、没有未提交修改、远端仓库正确且原来的 `kai`、`caddy` 均在运行。执行下列命令，安装脚本本身用普通用户运行。
+
+```sh
+git pull --ff-only origin main && bash scripts/install-auto-deploy.sh
+```
+
+安装器会检查当前服务，再将部署程序的固定副本安装到 `/usr/local/lib/kai/auto-deploy.py`，向 `/etc/systemd/system/` 写入 `kai-deploy.service` 和 `kai-deploy.timer` 并启动定时器。重复执行可更新同一目录的安装。服务器上的部署程序和定时器只在手动重跑安装器时更新。
+
+约 15 秒后首次检查。**首次即使刚拉过代码，也会为通过测试的提交构建并部署一次**，以免旧容器仍运行旧版代码。备份和切换时会短暂中断记账，之后需要重新登录网页。已有快捷指令令牌随数据卷保留。
+
+```sh
+sudo systemctl list-timers kai-deploy.timer
+sudo journalctl -u kai-deploy.service -n 50 --no-pager
+sudo docker compose ps
+```
+
+先在仓库的 Actions → Kai CI 查看测试结果。服务器日志中的「部署成功」和提交号表示已经上线。若显示「尚未通过」，可等下次检查。`kai-deploy.service` 是一次性任务，执行结束后显示 `inactive` 属正常现象，应确认 `kai-deploy.timer` 仍在运行。
+
+### 哪些改动会部署
+
+1. [Kai CI](.github/workflows/ci.yml) 在 GitHub 托管的 Ubuntu 上运行 Node.js 24 测试和隔离的 Compose 测试。只认可同一仓库 `main` 上 `push` 事件、指定工作流和**同一提交号**的成功结果。PR、手动运行、其他分支、失败或无法查询的测试都不会触发发布。查询使用[公开工作流接口](https://docs.github.com/en/rest/actions/workflow-runs#list-workflow-runs-for-a-workflow)。
+2. 每轮检查结束约两分钟后再检查。只取最新版本，构建时若 `main` 已前进，会等待新提交通过检查。仅修改 README、测试等非运行文件时，快进服务器上的 Git 代码，跳过容器重建。`docs/iphone.md` 会由网页直接提供，属于运行文件。
+3. 旧容器继续提供服务，服务器从已验证的 Git 提交构建镜像。随后只暂停 `kai`，备份完整 `/data` 并检查非空 `kai.sqlite`。备份失败会尝试重新启动原容器。更新沿用原命名卷和 `.env`，不重启 Caddy。
+4. 新容器必须使用预期镜像和原数据卷，且容器内首页返回 200、未登录访问账本返回 401。启动或检查失败时尝试恢复旧镜像并重新验证，避免反复发布同一失败版本。中途断电时，下次检查会优先处理未完成的切换。
+
+**回滚只切换应用镜像，不覆盖数据库。** 修改 `compose.yaml`、`Caddyfile`、`.env.cloud.example`、`migrations/` 或提交说明中带有 `[manual-deploy]` 时，自动部署暂停在该版本之前。不能自动推断任意程序修改是否兼容旧数据库。涉及不兼容的结构变更时，在合入 `main` 的提交说明中加上该标记，暂停定时器，备份后按迁移说明手动更新并验证，再恢复定时器。
+
+### 维护和恢复
+
+```sh
+# 暂停后续检查。正在运行的部署会继续，待结束后再手动更改项目。
+sudo systemctl disable --now kai-deploy.timer
+sudo systemctl is-active kai-deploy.service
+
+# 恢复定时检查
+sudo systemctl enable --now kai-deploy.timer
+
+# 立即执行一次检查，仍需对应的 push 测试通过
+sudo systemctl start kai-deploy.service
+sudo journalctl -u kai-deploy.service -n 50 --no-pager
+```
+
+- CI 失败时修复代码后推送，或在 GitHub 重新运行原来的 push 工作流。部署回滚后先查看日志，一般推送修复即可。若已排除磁盘空间等临时故障，想重试相同版本，可执行 `mv ~/.local/state/kai-deploy/failed ~/.local/state/kai-deploy/last-failure` 后重新启动 `kai-deploy.service`。若恢复旧镜像也失败，先检查 Docker、磁盘、原数据卷和日志，保留 `pending.json`。
+- 备份位于部署用户的 `~/.local/state/kai-deploy/backups/`，只轮换自动生成的归档，保留最近 7 份。归档包含账单、图片、设置和快捷指令令牌，不含 `.env`。这些备份和线上账本在同一台机器上，请定期加密复制到其他位置。需要恢复时，将可信的 `.tar` 解压到**新的空目录**，确认有 `kai.sqlite` 后按[恢复到新实例](#maintenance)操作。
+- 若要彻底停用，禁用定时器后即可恢复[手动更新](#maintenance)。请勿删除数据卷。
 
 <a id="mac"></a>
 
@@ -244,8 +314,8 @@ test -s "$backup/kai.sqlite" && tar -C "$backup" -cf - . | \
 npm test
 # macOS 上加入真实 Apple Vision 识别
 KAI_TEST_OCR=1 npm test
-# 本机 Docker 引擎及 Compose 2.24.4+，独立测试卷、临时本机 HTTPS 端口
-KAI_TEST_DOCKER=1 node --test test/cloud.test.mjs
+# 本机 Docker 引擎、Compose 2.24.4+、Git、Python 3.9+，使用独立测试卷及临时 HTTPS 端口
+KAI_TEST_DOCKER=1 npm test
 ```
 
 服务入口为 `server.mjs`，识别逻辑在 `lib/recognition.mjs` 与 `lib/ocr.mjs`，界面在 `public/`。部署配置见 [Dockerfile](Dockerfile)、[compose.yaml](compose.yaml)、[Caddyfile](Caddyfile) 和 [Mac 安装脚本](scripts/install-mac.sh)。项目使用 [MITNC-1.1 许可证](LICENSE)。
