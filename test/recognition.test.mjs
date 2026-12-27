@@ -84,6 +84,54 @@ test('local dates distinguish explicit dates from fallbacks and uncertain dates'
   }
 })
 
+test('a US restaurant ticket can use the printed Ordered timestamp and final total', async () => {
+  const receipt = [
+    'Sample Bistro',
+    'Seattle,WA 98101',
+    'Table 7',
+    'Guest Count: 2',
+    'Ordered： 8/4/26 1:06 PM',
+    'Pre-discount Subtotal $25.00',
+    'Discount Total - $5.00',
+    'Subtotal $20.00',
+    'Tip Included (18.00%)',
+    '$3.60',
+    'Tax $2.00',
+    'Total $25.60',
+    'Suggested Additional Tip：',
+    '+ 2%： (Tip $0.50 Total $26.10)',
+    '+ 3%： (Tip $0.75 Total $26.35)',
+  ].join('\n')
+  for (const text of [receipt, receipt.replace('8/4/26', '08/04/2026')]) {
+    const item = await parse(text)
+    assert.equal(item.date, '2026-08-04')
+    assert.equal(item.dateNeedsReview, undefined)
+    assert.equal(item.needsReview, false)
+    assert.equal(item.amount, '25.60')
+    assert.equal(item.currency, 'USD')
+    assert.equal(item.category, 'dining')
+  }
+})
+
+test('local short dates respect printed formats and retain genuine date warnings', async () => {
+  for (const [line, date, review] of [
+    ['Ordered: 8/4/26 1:06 PM', '2026-08-04', true],
+    ['Order ID 12345\nOrdered: 8/4/26', '2026-08-04', true],
+    ['Seattle WA 98101\nOrdered: 8/4/26', '2026-08-04', false],
+    ['Seattle, WA 98101\nOrdered: 8/4/26\nPayment date: 8/5/26', '2026-08-05', false],
+    ['DD/MM/YY\nOrdered: 8/4/26', '2026-04-08', false],
+    ['MM/DD/YY\nOrdered: 8/4/26', '2026-08-04', false],
+    ['Seattle, WA 98101\nOrdered: 2/29/26', today, true],
+    ['Seattle, WA 98101\nOrdered: 8/4/27', today, true],
+    ['Seattle, WA 98101\nOrdered: 8/4/26\nOrdered: 8/5/26', '2026-08-04', true],
+    ['Seattle, WA 98101\nSent: 8/4/26\nCheck-in: 8/6/26', '2026-08-04', true],
+  ]) {
+    const item = await parse('Cafe\n' + line + '\nTotal USD $10.00')
+    assert.equal(item.date, date, line)
+    assert.equal(!!item.dateNeedsReview, review, line)
+  }
+})
+
 test('booking status, refunds, income and personal share are distinct', async () => {
   assert.equal((await parse('Hilton\nReservation confirmed\nTotal: $600\nPay at property')).status, 'pending')
   assert.equal((await parse('Hilton\nYou will be charged at check-in\nTotal: $600')).status, 'pending')
@@ -132,7 +180,10 @@ function responseFor(result) {
     status: 'completed',
     output: [
       { type: 'reasoning' },
-      { type: 'message', content: [{ type: 'output_text', text: JSON.stringify(result) }] },
+      {
+        type: 'message',
+        content: [{ type: 'output_text', text: JSON.stringify({ dateOrder: 'unknown', ...result }) }],
+      },
     ],
   })
 }
@@ -155,8 +206,38 @@ test('vision uses a strict schema, masks text PANs, and reads the raw Responses 
   assert.deepEqual(schema.properties.date.type, ['string', 'null'])
   assert.ok(schema.required.includes('dateSource'))
   assert.deepEqual(schema.properties.dateSource.enum, ['explicit', 'inferred', 'unknown'])
+  assert.deepEqual(schema.properties.dateOrder.enum, ['MDY', 'DMY', 'unknown'])
+  assert.ok(schema.required.includes('dateOrder'))
+  assert.match(body.instructions, /Ordered/)
   assert.deepEqual(body.input[0].content[0], { type: 'input_text', text: 'Card ****1234' })
   assert.equal(body.input[0].content[1].image_url, 'data:image/png;base64,' + image.bytes.toString('base64'))
+})
+
+test('AI short dates use receipt order without masking other reasons to review', async (t) => {
+  let response
+  t.mock.method(globalThis, 'fetch', async () => responseFor(response))
+  const image = { mime: 'image/jpeg', bytes: Buffer.from('test-image') }
+  for (const [dateOrder, dateSource, date, expected, review] of [
+    ['MDY', 'explicit', '8/4/26', '2026-08-04', false],
+    ['DMY', 'explicit', '8/4/26', '2026-04-08', false],
+    ['unknown', 'explicit', '8/4/26', '2026-08-04', true],
+    ['unknown', 'explicit', '12/17/2026', '2026-12-17', false],
+    ['MDY', 'inferred', '8/4/26', '2026-08-04', true],
+    ['MDY', 'unknown', '8/4/26', today, true],
+    ['MDY', 'explicit', '2/29/26', today, true],
+    ['MDY', 'explicit', '8/4/27', today, true],
+  ]) {
+    response = { ...aiReceipt, dateOrder, dateSource, date }
+    const item = await recognize({ image, today, apiKey })
+    assert.equal(item.date, expected)
+    assert.equal(!!item.dateNeedsReview, review)
+    assert.equal(item.needsReview, review)
+    assert.equal(Object.hasOwn(item, 'dateOrder'), false)
+  }
+  response = { ...aiReceipt, dateOrder: 'MDY', dateSource: 'explicit', date: '8/4/26', needsReview: true }
+  const other = await recognize({ image, today, apiKey })
+  assert.equal(other.dateNeedsReview, undefined)
+  assert.equal(other.needsReview, true)
 })
 
 test('AI dates are validated even when the model omits a review warning', async (t) => {
@@ -169,7 +250,7 @@ test('AI dates are validated even when the model omits a review warning', async 
     ['explicit', null, today],
     ['explicit', '2026-02-30', today],
     ['explicit', '2026-17-12', today],
-    ['explicit', '12/17/2026', today],
+    ['explicit', '12/17/202', today],
     ['explicit', '2027-01-01', today],
   ]) {
     response = { ...aiReceipt, dateSource, date }
