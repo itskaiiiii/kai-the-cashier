@@ -1,0 +1,34 @@
+services:
+  kai:
+    build: .
+    restart: unless-stopped
+    stop_grace_period: 45s
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      KAI_PASSWORD: "${KAI_PASSWORD:?Set KAI_PASSWORD in .env (at least 12 characters)}"
+      OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
+      OPENAI_MODEL: "${OPENAI_MODEL:-gpt-5.4-mini}"
+      TZ: "${TZ:-UTC}"
+    volumes:
+      - kai_data:/data
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on: [kai]
+    environment:
+      KAI_DOMAIN: "${KAI_DOMAIN:?Set KAI_DOMAIN in .env (hostname only)}"
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  kai_data:
+  caddy_data:
+  caddy_config:

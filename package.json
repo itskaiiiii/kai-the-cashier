@@ -4,7 +4,7 @@
   "private": true,
   "description": "Personal receipt ledger for iPhone and Mac",
   "type": "module",
-  "engines": { "node": ">=24" },
+  "engines": { "node": ">=24.2.0" },
   "scripts": {
     "start": "node --env-file-if-exists=.env server.mjs",
     "dev": "node --env-file-if-exists=.env --watch server.mjs",

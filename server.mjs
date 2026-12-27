@@ -93,7 +93,7 @@ export function createApp({
   extract = recognize,
   readImage = ocr,
 } = {}) {
-  if ((!localHosts.includes(host) || password) && password.length < 12)
+  if ((!localHosts.includes(host) || password) && password.trim().length < 12)
     throw Error('开启网络访问或登录时，必须在 .env 中设置至少 12 位的 KAI_PASSWORD。')
   const ledger = new Ledger(database)
   const sessions = new Map()
@@ -270,9 +270,12 @@ if (import.meta.main) {
   const server = createApp({
     host,
     password: process.env.KAI_PASSWORD,
-    apiKey: process.env.OPENAI_API_KEY,
+    apiKey: process.env.OPENAI_API_KEY?.trim(),
     model: process.env.OPENAI_MODEL || DEFAULT_MODEL,
     database: resolve(dir, 'kai.sqlite'),
   })
   server.listen(port, host, () => console.log('Kai · http://' + host + ':' + port))
+  // Drain active captures and let the close handler flush SQLite before exit.
+  process.once('SIGTERM', () => server.close())
+  process.once('SIGINT', () => server.close())
 }

@@ -1,0 +1,12 @@
+# Only runtime files belong in the build context. Never send .env or the ledger.
+**
+!LICENSE
+!package.json
+!server.mjs
+!lib/*.mjs
+!public/*.html
+!public/*.js
+!public/*.css
+!public/*.svg
+!public/*.webmanifest
+!docs/iphone.md

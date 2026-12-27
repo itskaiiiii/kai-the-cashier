@@ -1,6 +1,7 @@
 .env
 .env.*
 !.env.example
+!.env.cloud.example
 .cache/
 data/
 *.sqlite*
@@ -8,3 +9,4 @@ data/
 node_modules/
 .DS_Store
 *.signed.shortcut
+backups/

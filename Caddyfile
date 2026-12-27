@@ -1,0 +1,3 @@
+https://{$KAI_DOMAIN} {
+	reverse_proxy kai:4317
+}

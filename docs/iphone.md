@@ -4,15 +4,16 @@
 
 ## 先让 iPhone 能访问账本
 
-1. 在 Mac 项目根目录打开 `.env`。首次使用可从 `.env.example` 复制。设置独立的 `KAI_PASSWORD`，至少 12 个字符，保存后重启 `npm start`。
-2. **日常使用推荐私有网络上的 HTTPS 地址。** 在 Mac 上将自己的 HTTPS 反向代理指向 `http://127.0.0.1:4317`，保留请求的 Host 和 Authorization 头。若要在外访问，需要 iPhone 能连回这个网络，例如通过私人 VPN。Mac 和服务都要保持运行。
-3. 用 iPhone 的 Safari 打开该地址并登录。进入「设置 → iPhone 快捷指令 → 显示令牌」，复制专用记账令牌。快捷指令无需账本密码或 OpenAI 密钥。
+先按 [README](https://github.com/itskaiiiii/kai-the-cashier#readme) 完成一种部署。每个实例有自己的账本和快捷指令令牌。
 
-只在可信 Wi-Fi 上试跑时，可在 `.env` 中临时设 `HOST=0.0.0.0` 并重启服务。在 Mac 的「系统设置 → Wi-Fi → 详细信息 → TCP/IP」查看本机 IP，例如 `192.168.1.23`。手机上打开 `http://192.168.1.23:4317`，替换为实际 IP。手机上的 `localhost` 指向手机自身。HTTP 会明文传输密码、令牌和收据，测试后请恢复 `HOST=127.0.0.1` 并重启。不要向公网转发这个端口。
+- **云主机**。在 Safari 中打开你为 Caddy 配置的 HTTPS 域名，如 `https://kai.example.com`。Linux 上的照片自动识别需要服务器端的 `OPENAI_API_KEY`，未配置时可用文字记账。
+- **Mac + Tailscale**。两台设备加入同一个 Tailscale 网络，Mac 上运行 `./scripts/install-mac.sh --tailscale`。iPhone 保持连接并用 Safari 打开 Serve 输出的完整 HTTPS 地址，如 `https://my-mac.example.ts.net`。Mac 需保持唤醒，Kai 服务需持续运行。手机上的 `localhost` 指向手机自身。
+
+使用 `KAI_PASSWORD` 登录，进入「设置 → iPhone 快捷指令 → 显示令牌」，复制专用记账令牌。地址栏的域名必须是你自己的。快捷指令只填写记账地址和令牌，不要填账本密码或 OpenAI 密钥。不要在公网开放 4317 端口。
 
 ## 安装模板
 
-在 Mac 项目根目录执行以下命令，仅在本地生成不包含地址或密钥的空白模板。
+有 Mac 的用户可在 Mac 上下载本仓库，安装 Node.js 后从项目根目录执行以下命令，仅在本地生成不包含地址或密钥的空白模板。账本可运行在云端。没有 Mac 也可以直接按下文「无需签名的手动搭建」操作。
 
 ```sh
 node shortcuts/build.mjs

@@ -45,6 +45,7 @@ const entry = {
 
 test('login gates the ledger, shortcut bearer permits capture only, logout invalidates the cookie', async (t) => {
   assert.throws(() => createApp({ host: '0.0.0.0' }), /KAI_PASSWORD/)
+  assert.throws(() => createApp({ host: '0.0.0.0', password: '            ' }), /KAI_PASSWORD/)
   const password = 'example-password'
   const request = await client(t, { password })
   await request('ledger', { status: 401 })

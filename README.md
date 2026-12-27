@@ -1,50 +1,249 @@
 # Kai · 我的账本
 
-为一个人用的收据账本。iPhone 拍照、从分享菜单发送截图，或在网页输入「星巴克 35 元」。识别成功直接记账，结果有问题可以改。
+给自己用的多币种收据账本。用 iPhone 分享账单照片、订单确认邮件截图，或输入「咖啡 35 元」。Kai 识别成功后直接入账，金额、币种、分类和支付状态都能事后修改。账本、图片和设置保存在你部署的机器上。
 
-## 在 Mac 上试用
+[云端部署](#cloud) · [Mac + Tailscale](#mac) · [iPhone 快捷指令](docs/iphone.md) · [验证入账](#verify) · [更新与备份](#maintenance) · [常见问题](#faq)
 
-需要 Node.js 24.2 或更高版本，建议 Node 24 LTS。项目没有 npm 运行依赖。在项目根目录运行以下命令。
+## 选择部署方式
+
+| | 云端 · Docker Compose + Caddy | Mac 原生 · Tailscale Serve |
+| --- | --- | --- |
+| 适合 | 关掉电脑后仍能随时记账 | 让账本和图片留在自己的 Mac |
+| 准备 | 一台 Linux 云主机、一个可解析到主机的域名 | 一台保持唤醒的 Mac，手机和 Mac 加入同一 Tailscale 网络 |
+| 手机访问 | 打开自己的 HTTPS 域名 | 打开 Serve 给出的私网 HTTPS 地址 |
+| 不填 OpenAI 密钥 | 手填、文字解析 | 手填、文字解析、Apple Vision 图片识别 |
+| 填入 OpenAI 密钥 | 图片和文字交给 OpenAI 识别 | 图片和文字交给 OpenAI 识别，跳过本机 OCR |
+| 账本位置 | Docker 命名卷 `kai_data`，容器内 `/data` | 默认在项目的 `data/` 目录 |
+
+**一个实例管理一本账。** 手机和电脑访问同一实例就能看到同一份记录。分别部署两套会生成两本独立的账，不会自动同步。每个实例只有一个账本密码，不提供多用户隔离。
+
+<a id="cloud"></a>
+
+## 方案一 · 云端部署
+
+以下步骤适用于 GCP Compute Engine、AWS Lightsail 或其他带持久磁盘的 Linux 虚拟机。每台主机跑一份 Kai 和一个 Caddy。无需在主机安装 Node.js 或数据库。以下命令在云主机上执行。
+
+### 1. 准备网络和 Docker
+
+1. 为主机分配稳定的公网地址。在现有 DNS 服务商添加一条 A 记录，如 `kai.example.com` 指向主机的 IPv4。只在 IPv6 也能连通这台主机时添加 AAAA 记录。
+2. 在云防火墙和系统防火墙允许外部访问 **TCP 80 和 443**，管理端口仅限自己的管理网络。确保 80 和 443 没有被其他服务占用。无需开放 4317，Kai 只在容器网络中监听该端口。
+3. 安装 Git、[Docker Engine](https://docs.docker.com/engine/install/) 和 [Docker Compose 插件](https://docs.docker.com/compose/install/linux/)。确认当前账号可以运行以下命令。
 
 ```sh
+docker version
+docker compose version
+git clone https://github.com/itskaiiiii/kai-the-cashier.git
+cd kai-the-cashier
+```
+
+[Caddy 自动 HTTPS](https://caddyserver.com/docs/automatic-https) 会申请、续签证书并把 HTTP 重定向到 HTTPS。使用域名根路径，如 `https://kai.example.com/`。如果已有反向代理，避免两个代理争用端口，转发时要保留原始 `Host`、`Authorization` 和正确的 `X-Forwarded-Proto`。
+
+### 2. 配置云端实例
+
+在项目根目录创建仅本人可读写的配置。已有 `.env` 时直接编辑，下面的命令会保留现有文件。
+
+```sh
+test -e .env || install -m 600 .env.cloud.example .env
+chmod 600 .env
+nano .env
+```
+
+使用你熟悉的编辑器即可。按 [云端模板](.env.cloud.example) 填写以下变量。
+
+| 变量 | 说明 |
+| --- | --- |
+| `KAI_DOMAIN` | 必填。仅填域名，如 `kai.example.com`，不要带协议、端口或路径 |
+| `KAI_PASSWORD` | 必填。用密码管理器生成至少 12 个字符的独立随机密码，建议 24 字符以上 |
+| `TZ` | 账本所在时区，如 `America/Los_Angeles` 或 `Asia/Shanghai`。默认 `UTC`，会影响缺失日期时的「今天」 |
+| `OPENAI_API_KEY` | Linux 照片和截图自动识别需要填写。只用文字或手动记账时可留空 |
+| `OPENAI_MODEL` | 默认 `gpt-5.4-mini`。自选模型需支持图片输入及结构化输出 |
+
+如果值含 `$`、空格或 `#`，可在 `.env` 中用单引号包住整个值。终端已导出的同名变量优先于文件，尤其要检查是否设置过 `OPENAI_API_KEY`。[Compose 变量规则](https://docs.docker.com/compose/how-tos/environment-variables/variable-interpolation/)
+
+### 3. 构建、启动与检查
+
+```sh
+docker compose config --quiet
+docker compose up -d --build
+docker compose ps
+docker compose logs --tail=50 kai caddy
+```
+
+`config --quiet` 校验配置时不会打印展开后的密码和密钥。域名和密码不能为空，密码长度由 Kai 启动时检查。首次构建需要下载基础镜像，证书签发也可能需要一点时间。
+
+两个服务都正常运行后，在手机或电脑打开自己的 HTTPS 地址，用 `KAI_PASSWORD` 登录，继续[验证入账](#verify)。通过浏览器登录后才能获取快捷指令令牌。公网域名上的登录界面对互联网可见，请妥善保管密码。
+
+- 修改 `.env` 后执行 `docker compose up -d` 让新配置生效。只执行 `restart` 不会重新加载容器环境变量。
+- 需要停机时执行 `docker compose stop`，再次启动用 `docker compose up -d`。两个服务都配置了 `unless-stopped`。
+- 账本、证书及 Caddy 配置分别保存在 `kai_data`、`caddy_data`、`caddy_config` 命名卷中。实际卷名通常带 Compose 项目前缀。保留项目目录名和项目名，避免误连到新的空卷。**不要运行 `docker compose down -v`，它会删除这些卷。** [Docker 数据卷说明](https://docs.docker.com/engine/storage/volumes/)
+
+<a id="mac"></a>
+
+## 方案二 · Mac 原生部署 + Tailscale
+
+Kai 在 macOS 上使用原生 Node.js 运行，可以直接调用 Apple Vision。Tailscale Serve 将 Mac 本机的网页通过 HTTPS 提供给私网里获准访问的设备。无需购买域名，也无需在路由器上转发端口。Mac 上的 Linux 容器无法直接使用 Apple Vision。
+
+### 1. 准备 Mac 和手机
+
+1. 安装 [Node.js](https://nodejs.org/en/download) 24.2 或更高版本和 npm，推荐 Node 24 LTS。项目没有第三方运行依赖，无需执行 `npm install`。
+2. 本机图片识别需要 Xcode 命令行工具。运行 `xcode-select -p` 检查，未安装时运行 `xcode-select --install` 并等待安装完成。首次识别会把 `native/ocr.m` 编译到本机 `.cache/`。
+3. 在 [Mac](https://tailscale.com/download/mac) 和 [iPhone](https://tailscale.com/download/ios) 安装并连接 Tailscale，确认两台设备在同一私有网络，访问规则允许手机访问 Mac 的 HTTPS 端口。只在本机试用可以跳过这一步。
+
+```sh
+node --version
+npm --version
+git clone https://github.com/itskaiiiii/kai-the-cashier.git
+cd kai-the-cashier
+```
+
+已有项目时直接进入原目录。先停止这个项目之前运行的 `npm start` 或 `npm run dev`，避免占用同一端口。
+
+### 2. 配置私网访问并启动
+
+```sh
+./scripts/install-mac.sh --tailscale
+```
+
+安装脚本会检查依赖、Tailscale 连接和本机端口，首次运行从 [Mac 模板](.env.example) 创建权限为 `600` 的 `.env`，生成随机密码。已有 `.env` 会保留，请确保密码至少 12 个字符。可在另一个终端用 `open -t .env` 查看 `KAI_PASSWORD`。不要把这个文件发给别人。
+
+脚本会检查现有 Serve 设置，为空时运行 `tailscale serve --bg 4317`，已指向同一地址时复用。遇到冲突的路由或公开 Funnel 配置会停止。首次启用 HTTPS 时按 Tailscale 的提示完成授权。**只使用 Serve，无需开启面向公网的 Funnel。** [Serve 工作方式与访问范围](https://tailscale.com/docs/features/tailscale-serve)
+
+启动后保留这个终端窗口。用 iPhone Safari 打开终端输出的完整 HTTPS 地址，如 `https://my-mac.example.ts.net`。不要在手机上输入 `localhost`，它指向手机自己。Mac 本机还可以打开 [http://127.0.0.1:4317](http://127.0.0.1:4317)。
+
+### 3. 只在本机试用，或调整配置
+
+仅本机使用时运行下面的命令，无需安装 Tailscale。以后要连接手机，停止服务再运行上一节的 `--tailscale` 命令。
+
+```sh
+./scripts/install-mac.sh --local
+```
+
+| 变量 | Mac 默认设置 |
+| --- | --- |
+| `HOST` | 保持 `127.0.0.1`。由 Serve 转发私网流量，安装脚本拒绝非回环地址 |
+| `PORT` | 默认 `4317`。修改前先关闭旧端口的 Serve 共享 |
+| `KAI_DATA_DIR` | 默认 `./data`。已有数据时更改路径前请先停机并迁移整个目录 |
+| `KAI_PASSWORD` | 脚本首次运行时生成。使用已有配置时需自行填写 |
+| `OPENAI_API_KEY` | 默认留空。若想全部在 Mac 处理，确认终端也没有导出此变量 |
+| `OPENAI_MODEL`、`TZ` | 默认模型与云端相同。未设置 `TZ` 时使用 Mac 系统时区 |
+
+### 4. 停止、重启与取消共享
+
+- 按 **Control+C** 停止 Kai。下次从项目根目录运行 `npm start`，或重新运行安装脚本。修改 `.env` 后要重启。
+- `--bg` 让 Tailscale 记住共享设置。Kai 自身仍在前台运行，重启 Mac 后需重新启动 Kai。Mac 休眠、断网或停止服务时，手机无法提交账单。
+- **停止 Kai 或使用 `--local` 不会撤销已启用的 Serve 规则。** 不再需要共享时，确认规则对应 Kai 后执行下方命令，避免之后在同一端口运行的其他服务被共享。自定义端口时替换 `4317`。
+
+```sh
+tailscale serve status
+tailscale serve --bg 4317 off
+```
+
+若终端找不到 `tailscale`，可以用 `/Applications/Tailscale.app/Contents/MacOS/Tailscale` 替代命令名。安装脚本会自动检查这个位置。[Serve 命令说明](https://tailscale.com/docs/reference/tailscale-cli/serve)
+
+<a id="verify"></a>
+
+## 验证入账和 iPhone 连接
+
+1. 先在浏览器登录，打开「设置」选择本位币并检查「识别方式」。首次看到的是示例数据，可点「示例数据 ×」关闭。记入第一笔后，示例会自动隐藏。
+2. 选择「文字记账」，输入 `咖啡 35 元`。确认账单明细中出现人民币支出，点开记录可编辑或删除。
+3. 启用了 Apple Vision 或 OpenAI 时，下载[虚构的双语小票](test/fixtures/ocr.png)并上传。核对商户 Kai Coffee、实付 USD 12.34、日期 2026-12-27。查看历史记录时切换到对应月份。测试后可删除这两笔。
+4. 在 iPhone Safari 打开同一 HTTPS 地址并登录。可以从分享菜单选择「添加到主屏幕」。需要从相册、相机或邮件分享时，按 [iPhone 快捷指令与邮件自动化](docs/iphone.md) 安装模板或手动搭建。
+
+快捷指令只需要两项信息。提交成功后会显示入账消息，发现错误可在网页中修改。
+
+| 快捷指令输入 | 云端示例 | Mac + Tailscale 示例 |
+| --- | --- | --- |
+| 完整地址 | `https://kai.example.com/api/capture` | `https://my-mac.example.ts.net/api/capture` |
+| 专用令牌 | 在对应账本的「设置 → iPhone 快捷指令 → 显示令牌」中复制 | 同左 |
+
+请换成你自己的地址。令牌只允许提交账单，不能浏览账本。不要向快捷指令填入登录密码、OpenAI 密钥或额外的 `Bearer ` 前缀，也不要分享填好令牌的快捷指令。
+
+## 识别、隐私与统计
+
+- **本机处理**。不配置 API 密钥时，Mac 用 Apple Vision 读取中英文，再用本地规则提取交易信息。Linux 可解析文字。没有明确金额时会提示手填。有金额但部分字段不确定时，记录会标记「待核对」。
+- **云端识别**。配置密钥并重启后，提交识别的图片和文字会发送给 [OpenAI Responses API](https://developers.openai.com/api/docs/quickstart)，费用计入对应 API 账户。请求设置 `store: false`，文字会尽量遮挡长串卡号，**照片不会自动打码**。请先裁掉敏感内容。识别失败不会自动改用本地规则猜测金额。
+- **修改与去重**。可以改商户、金额、原币、日期、类型、分类、状态、卡号尾号和备注。完全相同的图片、同一服务器日期的相同文字会去重。相似记录仍会入账并提示核对。两次确实相同的消费可手动新增。
+- **多币种**。按各币种的最小单位保存原始金额。在「设置」填参考汇率，例如本位币为 USD，1 CNY 约合 0.14 USD 时填 `0.14`。汇率由用户维护，变更后重新计算各月估值。缺汇率时该币种暂不计入折算合计，仍可按原币查看。
+- **收支**。待支付预订可以在实际扣款后手动改为「已入账」。月支出只统计已入账支出，收入与退款单列，净支出为支出减退款。Kai 不连接银行核对支付状态。「账单 → 导出」可以按当前筛选条件生成 CSV。
+
+<a id="maintenance"></a>
+
+## 更新、备份与迁移
+
+升级之前先做备份。重启会清除网页登录会话，重新登录即可。快捷指令令牌随数据库保留。
+
+### 备份账本
+
+`kai.sqlite` 包含账单、上传的凭证图片、设置和快捷指令令牌。SQLite 使用 WAL，备份时先停止服务，复制完整数据目录。CSV 不包含凭证图片和令牌。数据库未做应用层加密，请限制备份访问权限并在其他安全位置保存一份加密副本。另行妥善保管 `.env`，不要把配置或备份提交到 Git。
+
+**云端**在项目根目录执行。停机期间请暂停提交。确认备份目录中有非空的 `kai.sqlite`。
+
+```sh
+umask 077
+backup="$HOME/kai-backup-$(date +%Y%m%d-%H%M%S)"
+mkdir "$backup" && docker compose stop kai && docker compose cp kai:/data/. "$backup/"
+docker compose start kai
+ls -lh "$backup/kai.sqlite"
+```
+
+**Mac** 用 Control+C 停止 Kai 后，在项目根目录执行。设置过 `KAI_DATA_DIR` 时，把 `./data` 换成实际路径。
+
+```sh
+umask 077
+backup="$HOME/kai-backup-$(date +%Y%m%d-%H%M%S)"
+mkdir "$backup" && cp -R ./data/. "$backup/"
+ls -lh "$backup/kai.sqlite"
 npm start
 ```
 
-打开 [本机账本](http://127.0.0.1:4317)。默认只监听本机，未设置密码，同一台 Mac 上能访问该端口的用户都可以打开账本。停止时在终端按 Control+C。重启后数据仍在。
+### 恢复到新实例
 
-1. 初次打开时展示浏览器生成的示例。点「示例数据 ×」可清空预览，也可以直接记下第一笔，真实账单会自动替换示例。
-2. 点「拍照 / 上传」，选择 [虚构的测试小票](test/fixtures/ocr.png)，或将图片拖进网页。测试小票日期为 2026 年 12 月 27 日，实付 USD 12.34。测试会新增一笔，可以点开删除。
-3. 也能选择「文字记账」，输入 `咖啡 35 元` 或 `Blue Bottle Coffee $6.75`。每次只发一笔。
-4. 点入账消息里的「修改」或点账单行，可改金额、原币、日期、分类、支付状态、卡号尾号和备注。上传图片可在详情展开。
-5. 在「设置」选择本位币，初始为 USD。若出现其他币种，可选填参考汇率。例如 1 CNY 约合 0.14 USD 时，填写 `0.14`。这只是示例，程序不下载实时汇率。
+只从可信备份恢复，先停止原实例以免两边产生新账。恢复会沿用备份里的快捷指令令牌。原账本和备份保留到验证完成为止。
 
-**iPhone 请看[快捷指令安装与邮件自动化](docs/iphone.md)。** 需要 Mac 运行服务并能被 iPhone 访问。请先设置密码，在私人网络中使用 HTTPS。快捷指令只需记账令牌。未开通公网地址、没有读取或连接邮箱。可按需用 iOS「邮件」自动化把指定发件人的收据正文传给 Kai。
+- **恢复到 Mac**。将备份目录复制到 Mac 上的独立私有目录，确保当前用户可读写。在 `.env` 的 `KAI_DATA_DIR` 填入该目录的绝对路径，启动 Kai。
+- **恢复到云端**。准备好新主机和 `.env`，在第一次启动服务之前执行下方命令。将示例路径替换为包含 `kai.sqlite` 的目录。命令检查目标卷为空才写入，已有账本时会退出。
 
-## 图片和文字怎么处理
+```sh
+backup="$HOME/kai-backup-YYYYMMDD-HHMMSS"
+docker compose build kai
+test -s "$backup/kai.sqlite" && tar -C "$backup" -cf - . | \
+  docker compose run --rm -T --no-deps kai sh -ec \
+  'test -z "$(ls -A /data)" && tar --no-same-owner --no-overwrite-dir -C /data -xf -'
+```
 
-- 默认在 Mac 上使用 Apple Vision 读取中英文图片，再用本地规则提取金额、日期、商户、币种和可选卡号尾号。首次运行会编译 `native/ocr.m`，需要 Xcode 命令行工具，可用 `xcode-select --install` 安装。其他操作系统默认支持手填和本地文字解析。
-- 如需云端 AI，在项目根目录将 `.env.example` 复制为 `.env`，填写 `OPENAI_API_KEY` 并重启。也可通过同名环境变量提供。默认使用 `gpt-5.4-mini`，可通过 `OPENAI_MODEL` 覆盖。调用使用 [OpenAI Responses API](https://developers.openai.com/api/docs/quickstart)。费用由该 API 账户承担，配置的密钥只在服务器读取。
-- 配置密钥后，识别会把上传的图片或输入文字发给 OpenAI。请求设置 `store: false`。文字会尽量遮挡连续的长数字，**图片不会自动打码**。请提前裁掉不必要的敏感信息。清除环境和 `.env` 中的密钥并重启即可恢复本地识别。
-- 金额无法确定时不会自动猜数。网页可改用手填，识别结果不确定但仍有明确金额时，会先保存并标记「待核对」。日期不明确时默认取服务器当天。小票、票据和邮件格式差异很大，本地规则尤其容易误读，请留意入账通知。
-- 完全相同的图片和同一服务器日期的相同文字会去重。不同截图、重新压缩的图或邮件正文可能对应同一笔交易，商户、金额、日期、类型和币种相同的会标记「可能重复」，仍会入账。两次确实相同的消费可用手动记账。
-- 收到尚未付款的预订时，可保留「待支付」，付款后点开改为「已入账」。不会向银行核实或自动更新状态。
+确认恢复命令成功后执行 `docker compose up -d`。登录核对近期交易、凭证图片和偏好。访问地址改变时，记得更新 iPhone 快捷指令中的地址。
 
-## 账本和统计
+### 更新代码
 
-- 金额按币种最小单位保存。统计先逐笔按已填参考汇率折算并舍入再求和。更改汇率影响所有月份的估算，原币不变。缺少汇率时不计入综合金额，页面会提示，可用右上角币种筛选或看「统计 → 原币收支」。
-- 月支出包括已入账的支出。收入与退款单列，净支出为支出减退款，待支付不参与计算。点「账单 → 导出」可将所选月份、币种和其他筛选条件下的记录下载为 CSV。
-- 默认数据库在 `data/kai.sqlite`，与上传的图片、设置和快捷指令令牌一起存放在本地，未做应用层加密。文字输入不单独保存原文。网页会对部分图片缩放和重新编码。完整备份请先停服务，再复制整个 `data/` 目录到安全位置。CSV 不含凭证图片和令牌。
-- 外部访问先配置至少 12 个字符的 `KAI_PASSWORD`。登录会话存于内存，重启失效。直接绑定非本机地址会强制检查密码。使用反向代理时也要设置密码，并保留原请求 Host 和 Authorization 头。不要直接将服务端口暴露到公网。
+- **云端**。在原项目目录运行 `git pull --ff-only`、`docker compose pull caddy`、`docker compose build --pull kai`、`docker compose up -d`。如果自定义了 Caddyfile，更新后还需重新加载 Caddy 配置。
+- **Mac**。停止 Kai，运行 `git pull --ff-only`，再按原方式启动。安装脚本会保留原配置和数据。
+
+<a id="faq"></a>
+
+## 常见问题
+
+| 现象 | 检查方法 |
+| --- | --- |
+| 云端证书申请失败 | 核对 DNS 的 A 和 AAAA 记录、TCP 80/443、端口占用及 `docker compose logs --tail=100 caddy`。不要跳过浏览器的证书警告登录 |
+| 502 或 Kai 反复重启 | 查看 `docker compose logs --tail=100 kai`。检查密码长度、配置值和数据卷权限 |
+| 登录或保存返回 403 | 确认已设置密码，网页从实际域名的根路径打开，代理没有改写 `Host` 或过滤 `Authorization`。多次输错密码后请稍等一分钟再试 |
+| Mac 提示端口被占用 | 先停止旧的 Kai 进程，或更换 `PORT`。不要把其他本地服务的端口交给 Serve |
+| 手机打不开私网地址 | 检查 Mac 是否唤醒、Kai 是否运行、两端 Tailscale 是否在线、访问规则及 `tailscale serve status`。若已有其他服务占用，先检查自己的共享配置，避免清空其他服务 |
+| 只能文字记账 | Linux 需配置 `OPENAI_API_KEY` 并重新创建容器。使用 Apple Vision 则在 Mac 原生运行并安装 Xcode 命令行工具 |
+| 更新后像是空账本 | 停止新增记录，核对 Compose 项目名、挂载卷、Mac 工作目录或 `KAI_DATA_DIR` 是否变动。不要删除旧卷 |
+| 快捷指令显示 401 | 在目标实例重新复制令牌。检查地址以 `/api/capture` 结尾，代理保留了请求头 |
 
 ## 开发与验证
 
+开发时在项目根目录运行 `npm run dev`。本机无密码模式只用于受信任的本机试用，同一台机器上能访问该端口的用户都能打开账本。通过代理共享之前务必先设密码。
+
 ```sh
-npm run dev
+# 临时数据库、模拟 API 和模拟 Tailscale 命令
 npm test
-# 在 Mac 上包含真实 Apple Vision 和虚构小票的集成测试
+# macOS 上加入真实 Apple Vision 识别
 KAI_TEST_OCR=1 npm test
-# 生成不含令牌的空白快捷指令模板
-node shortcuts/build.mjs
+# 本机 Docker 引擎及 Compose 2.24.4+，独立测试卷、临时本机 HTTPS 端口
+KAI_TEST_DOCKER=1 node --test test/cloud.test.mjs
 ```
 
-测试使用临时数据库和模拟云端响应。应用入口是 `server.mjs`，识别在 `lib/recognition.mjs` 和 `lib/ocr.mjs`，前端由 `public/` 中的原生 JS、CSS 和 SVG 组成。运行设置见 [.env.example](.env.example)。项目许可见 [LICENSE](LICENSE)。
+服务入口为 `server.mjs`，识别逻辑在 `lib/recognition.mjs` 与 `lib/ocr.mjs`，界面在 `public/`。部署配置见 [Dockerfile](Dockerfile)、[compose.yaml](compose.yaml)、[Caddyfile](Caddyfile) 和 [Mac 安装脚本](scripts/install-mac.sh)。项目使用 [MITNC-1.1 许可证](LICENSE)。
