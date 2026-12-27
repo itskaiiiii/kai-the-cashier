@@ -180,7 +180,7 @@ def deploy(repo, sha, previous, deployed):
     run(*DOCKER, "tag", previous["image"], previous["name"] + ":rollback")
     write(PENDING, json.dumps({"previous": previous, "sha": sha, "deployed": deployed}))
     try:
-        run(*DOCKER, "stop", "--time", "45", previous["cid"], timeout=75)
+        run(*DOCKER, "stop", "-t", "45", previous["cid"], timeout=75)
         backup(previous["cid"], sha)
         activate(previous, image)
         fast_forward(sha)
