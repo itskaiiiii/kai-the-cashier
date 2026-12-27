@@ -48,6 +48,40 @@ test('quick text accepts different units, conventions and precision without a ca
   assert.equal(unspecified.currency, 'CAD')
   assert.equal(unspecified.date, '2026-12-26')
   assert.equal(unspecified.needsReview, true)
+  assert.equal(unspecified.dateNeedsReview, undefined)
+})
+
+test('local dates distinguish explicit dates from fallbacks and uncertain dates', async () => {
+  for (const [source, expected] of [
+    ['今天', today],
+    ['Today', today],
+    ['Yesterday', '2026-12-26'],
+    ['2026-12-27', today],
+    ['23/12/2026', '2026-12-23'],
+    ['12/23/2026', '2026-12-23'],
+    ['2024-02-29', '2024-02-29'],
+  ]) {
+    const item = await parse('Coffee\n' + source + '\nTotal $8')
+    assert.equal(item.date, expected, source)
+    assert.equal(item.dateNeedsReview, undefined, source)
+    assert.equal(item.needsReview, false, source)
+  }
+  for (const [source, expected] of [
+    ['', today],
+    ['2026-02-29', today],
+    ['Feb 31, 2026', today],
+    ['1899-12-25', today],
+    ['2026-12-28', today],
+    ['03/04/2026', '2026-03-04'],
+    ['2026-04-10\n2026-04-11', '2026-04-10'],
+    ['Sent: Nov 30, 2026\nCheck-in: Dec 17, 2026', '2026-11-30'],
+    ['Check-in: Dec 17, 2026\nCancellation: 2026-12-15', today],
+  ]) {
+    const item = await parse('Hotel\n' + source + '\nTotal $8')
+    assert.equal(item.date, expected, source)
+    assert.equal(item.dateNeedsReview, true, source)
+    assert.equal(item.needsReview, true, source)
+  }
 })
 
 test('booking status, refunds, income and personal share are distinct', async () => {
@@ -104,7 +138,9 @@ function responseFor(result) {
 }
 
 test('vision uses a strict schema, masks text PANs, and reads the raw Responses API shape', async (t) => {
-  const request = t.mock.method(globalThis, 'fetch', async () => responseFor(aiReceipt))
+  const request = t.mock.method(globalThis, 'fetch', async () =>
+    responseFor({ ...aiReceipt, dateSource: 'explicit' })
+  )
   const image = { mime: 'image/png', bytes: Buffer.from('test-image') }
   const result = await recognize({ text: 'Card 4111 1111 1111 1234', image, today, apiKey })
   assert.deepEqual(result, { ...aiReceipt, method: 'ai' })
@@ -115,13 +151,43 @@ test('vision uses a strict schema, masks text PANs, and reads the raw Responses 
   assert.equal(body.store, false)
   assert.equal(body.model, DEFAULT_MODEL)
   assert.equal(body.text.format.strict, true)
+  const { schema } = body.text.format
+  assert.deepEqual(schema.properties.date.type, ['string', 'null'])
+  assert.ok(schema.required.includes('dateSource'))
+  assert.deepEqual(schema.properties.dateSource.enum, ['explicit', 'inferred', 'unknown'])
   assert.deepEqual(body.input[0].content[0], { type: 'input_text', text: 'Card ****1234' })
   assert.equal(body.input[0].content[1].image_url, 'data:image/png;base64,' + image.bytes.toString('base64'))
 })
 
+test('AI dates are validated even when the model omits a review warning', async (t) => {
+  let response
+  t.mock.method(globalThis, 'fetch', async () => responseFor(response))
+  for (const [dateSource, date, expected] of [
+    ['unknown', null, today],
+    ['unknown', '2026-12-17', today],
+    ['inferred', '2026-11-30', '2026-11-30'],
+    ['explicit', null, today],
+    ['explicit', '2026-02-30', today],
+    ['explicit', '2026-17-12', today],
+    ['explicit', '12/17/2026', today],
+    ['explicit', '2027-01-01', today],
+  ]) {
+    response = { ...aiReceipt, dateSource, date }
+    assert.deepEqual(await recognize({ text: 'Hotel reservation', today, apiKey }), {
+      ...aiReceipt,
+      date: expected,
+      needsReview: true,
+      dateNeedsReview: true,
+      method: 'ai',
+    })
+  }
+})
+
 test('AI errors expose no server secrets and never fall back to posting a guess', async (t) => {
   const call = () => recognize({ text: 'Secret purchase $5', today, apiKey })
-  const request = t.mock.method(globalThis, 'fetch', async () => responseFor({ ...aiReceipt, amount: null }))
+  const request = t.mock.method(globalThis, 'fetch', async () =>
+    responseFor({ ...aiReceipt, dateSource: 'unknown', amount: null })
+  )
   await assert.rejects(call, /金额/)
   request.mock.mockImplementation(async () => Response.json({ status: 'incomplete', raw: apiKey }))
   await assert.rejects(call, /不完整/)
@@ -138,15 +204,41 @@ test('confirmation emails do not post on the delivery or travel date', async () 
     'Amazon.com\nOrder Confirmation\nArriving January 2, 2027\nOrder Total: $19.87\nPayment method VISA ending in 0054'
   )
   assert.equal(order.date, today)
+  assert.equal(order.dateNeedsReview, true)
   assert.equal(order.cardLast4, '0054')
   const ticket = await parse(
     'Delta Air Lines\nDeparture 2027-01-15\nPurchase date: Dec 22, 2026\nAmount Paid USD $320.24'
   )
   assert.equal(ticket.date, '2026-12-22')
+  assert.equal(ticket.dateNeedsReview, undefined)
   assert.equal(ticket.amount, '320.24')
   const flight = await parse('Airlines\nFlight confirmation\n2027-01-02\nTotal $90')
   assert.equal(flight.date, today)
   assert.equal(flight.needsReview, true)
+})
+
+test('hotel confirmation dates exclude nightly prices even when the stay is in the past', async () => {
+  const text = [
+    'Kai Hotel',
+    'Reservation Confirmation',
+    'Check-in 2026-10-14',
+    'Check-out 2026-10-16',
+    'Amount paid USD 40.00',
+    'Daily Rate Details',
+    'Wednesday Oct 14, 2026',
+    'Thursday Oct 15, 2026',
+  ].join('\n')
+  const unknown = await parse(text)
+  assert.equal(unknown.date, today)
+  assert.equal(unknown.dateNeedsReview, true)
+  assert.equal(unknown.amount, '40.00')
+  assert.equal(unknown.status, 'posted')
+  const inferred = await parse('Sent: Sep 30, 2026\n' + text)
+  assert.equal(inferred.date, '2026-09-30')
+  assert.equal(inferred.dateNeedsReview, true)
+  const explicit = await parse(text + '\nPayment date: 2026-09-29')
+  assert.equal(explicit.date, '2026-09-29')
+  assert.equal(explicit.dateNeedsReview, undefined)
 })
 
 test('mobile wallet payment with a signed standalone amount', async () => {

@@ -513,13 +513,16 @@ select.picker {
   flex-direction: column;
   gap: 5px;
 }
-.merchant b,
 .merchant small {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 8px;
+}
+.merchant b {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-}
-.merchant b {
   font-size: 15px;
   letter-spacing: -0.1px;
   font-weight: 590;
@@ -534,7 +537,6 @@ small {
   font-style: normal;
   font-size: 11px;
   color: #c46428;
-  margin-left: 8px;
 }
 .mobile-category {
   display: none;
@@ -1002,6 +1004,7 @@ details .rate {
   overflow-wrap: anywhere;
 }
 #feedback button {
+  flex-shrink: 0;
   color: #ffbd91;
 }
 #feedback button:last-child {

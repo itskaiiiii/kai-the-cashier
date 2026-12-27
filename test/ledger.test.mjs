@@ -4,7 +4,8 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Ledger } from '../lib/store.mjs'
-import { toMinor, totalIn, report } from '../public/ledger.js'
+import { toMinor, totalIn, recentEntries, report } from '../public/ledger.js'
+import { row } from '../public/ui.js'
 
 const common = {
   merchant: 'Test',
@@ -24,6 +25,41 @@ test('currency precision and half-up conversion are exact', () => {
   assert.equal(totalIn({ currency: 'JPY', minor: 137 }, 'USD', { JPY: '0.005' }), 69)
   assert.equal(totalIn({ currency: 'CNY', minor: 3500 }, 'USD', { CNY: '0.143' }), 501)
   assert.equal(totalIn({ currency: 'KWD', minor: 11 }, 'JPY', {}), null)
+})
+
+test('the six most recent submissions span months without reordering the monthly ledger', () => {
+  const items = Array.from({ length: 7 }, (_, i) => ({
+    ...common,
+    id: i,
+    date: i === 6 ? '2025-08-04' : '2026-12-02',
+    createdAt: `2026-12-02T09:0${i}:00.000Z`,
+  }))
+  const recent = recentEntries(items)
+  assert.deepEqual(
+    recent.map((item) => item.id),
+    [6, 5, 4, 3, 2, 1]
+  )
+  assert.equal(items[0].id, 0)
+  assert.equal(recent[0].date, '2025-08-04')
+  const preview = [{ id: 'sample0' }, { id: 'sample1' }]
+  assert.deepEqual(recentEntries(preview), preview)
+})
+
+test('recent rows show the full transaction date and preserve concurrent review notices', () => {
+  const item = {
+    ...common,
+    minor: 1234,
+    status: 'pending',
+    dateNeedsReview: true,
+    similar: true,
+    needsReview: true,
+  }
+  const markup = row(item, '2027-01-01', { fullDate: true })
+  assert.match(markup, /2026-12-02/)
+  assert.match(markup, /待支付/)
+  assert.match(markup, /日期待核对/)
+  assert.match(markup, /可能重复/)
+  assert.match(row({ ...common, minor: 1234 }, common.date), /今天/)
 })
 
 test('reports separate refunds, income, pending items and missing rates', () => {

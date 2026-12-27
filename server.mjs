@@ -84,6 +84,23 @@ function matches(value, secret) {
   return bytes.length === Buffer.byteLength(secret) && timingSafeEqual(bytes, Buffer.from(secret))
 }
 
+function captureMessage(item, duplicate) {
+  const status = duplicate ? '已记录，未重复入账' : item.status === 'pending' ? '已记录待支付' : '已入账'
+  const note = Array.from(item.note || '')
+  return [
+    status,
+    item.date + (item.dateNeedsReview ? '（日期待核对）' : ''),
+    item.merchant,
+    types[item.type] + ' ' + item.currency + ' ' + displayAmount(item.minor, item.currency, false),
+    categories[item.category],
+    item.cardLast4 && '•••• ' + item.cardLast4,
+    item.similar ? '可能重复，请核对' : item.needsReview && !item.dateNeedsReview && '请核对',
+    note.length > 0 && '备注 ' + (note.length > 48 ? note.slice(0, 48).join('') + '…' : item.note),
+  ]
+    .filter(Boolean)
+    .join(' · ')
+}
+
 export function createApp({
   database = ':memory:',
   password = '',
@@ -137,17 +154,7 @@ export function createApp({
       }
     }
     item ??= await active.get(fingerprint)
-    const status = duplicate ? '已记录，未重复入账' : item.status === 'pending' ? '已记录待支付' : '已入账'
-    const message = [
-      status,
-      item.merchant,
-      types[item.type] + ' ' + item.currency + ' ' + displayAmount(item.minor, item.currency, false),
-      categories[item.category],
-      item.cardLast4 && '•••• ' + item.cardLast4,
-      item.similar ? '可能重复，请核对' : item.needsReview && '请核对',
-    ]
-      .filter(Boolean)
-      .join(' · ')
+    const message = captureMessage(item, duplicate)
     json(res, { message, duplicate, transaction: { id: item.id }, url: '/?edit=' + item.id })
   }
 

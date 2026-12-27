@@ -137,27 +137,28 @@ export function examples(today) {
   return items
 }
 
-export function row(item, today) {
+export function row(item, today, { fullDate = false } = {}) {
   const { type, status, merchant, minor, currency, category, date, cardLast4 } = item
-  const label = date === today ? '今天' : `${Number(date.slice(5, 7))} 月 ${Number(date.slice(-2))} 日`
-  const badge =
-    status === 'pending'
-      ? '待支付'
-      : item.similar
-      ? '可能重复'
-      : item.needsReview
-      ? '待核对'
-      : type === 'expense'
-      ? ''
-      : types[type]
+  const label = fullDate
+    ? date
+    : date === today
+    ? '今天'
+    : `${Number(date.slice(5, 7))} 月 ${Number(date.slice(-2))} 日`
+  const badges = [
+    status === 'pending' && '待支付',
+    item.dateNeedsReview && '日期待核对',
+    item.similar && '可能重复',
+    item.needsReview && !item.dateNeedsReview && !item.similar && '待核对',
+  ].filter(Boolean)
+  if (!badges.length && type !== 'expense') badges.push(types[type])
   return `<button type="button" class="row" data-action="edit" data-id="${item.id}">
     <span class="cat" style="background:${colors[category]}22;color:${shades[category]}">${icon(
     category,
     21
   )}</span>
-    <span class="merchant"><b>${esc(merchant)}</b><small>${label}<span class="mobile-category"> · ${
+    <span class="merchant"><b>${esc(merchant)}</b><small><span>${label}<span class="mobile-category"> · ${
     categories[category]
-  }</span>${badge ? `<em>${badge}</em>` : ''}</small></span>
+  }</span></span>${badges.map((badge) => `<em>${badge}</em>`).join('')}</small></span>
     <span class="desktop-category">${categories[category]}</span>
     <span class="card-no">${cardLast4 ? icon('card', 16) + ' ' + cardLast4 : '—'}</span>
     <strong class="${type === 'expense' ? '' : 'positive'}">${type === 'expense' ? '−' : '+'}${displayAmount(

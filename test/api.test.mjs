@@ -76,6 +76,51 @@ test('passwordless API blocks cross-origin reads and unmarked writes', async (t)
   assert.deepEqual((await request('ledger')).data.items, [])
 })
 
+test('shortcut shows the saved date and note, then uses the corrected entry on retry', async (t) => {
+  const extract = t.mock.fn(async () => ({
+    ...entry,
+    date: '2026-08-04',
+    dateNeedsReview: true,
+    note: '已含小费',
+    method: 'ai',
+  }))
+  const request = await client(t, { apiKey: 'test-only', extract })
+  const {
+    data: { token },
+  } = await request('token', { method: 'POST' })
+  const upload = {
+    method: 'POST',
+    browser: false,
+    headers: { authorization: 'Bearer ' + token },
+    json: { source: 'shortcut', text: 'Kai Coffee\nTotal $12.34' },
+  }
+  const { data } = await request('capture', upload)
+  assert.equal(
+    data.message,
+    '已入账 · 2026-08-04（日期待核对） · Kai Coffee · 支出 USD 12.34 · 餐饮 · 备注 已含小费'
+  )
+  const [saved] = (await request('ledger')).data.items
+  assert.equal(saved.id, data.transaction.id)
+  assert.equal(saved.status, 'posted')
+  assert.equal(saved.needsReview, true)
+  assert.equal(saved.dateNeedsReview, true)
+
+  const note = '🍵'.repeat(60)
+  await request('entries/' + saved.id, { method: 'PUT', json: { ...entry, note } })
+  const { data: retry } = await request('capture', upload)
+  assert.equal(retry.duplicate, true)
+  assert.match(retry.message, /未重复入账 · 2026-12-27 · /)
+  assert.doesNotMatch(retry.message, /核对|已含小费/)
+  assert.ok(retry.message.endsWith('备注 ' + '🍵'.repeat(48) + '…'))
+  assert.equal(extract.mock.callCount(), 1)
+  const { items } = (await request('ledger')).data
+  assert.equal(items.length, 1)
+  assert.equal(items[0].createdAt, saved.createdAt)
+  assert.equal(items[0].note, note)
+  assert.equal(items[0].needsReview, false)
+  assert.equal(items[0].dateNeedsReview, false)
+})
+
 test('concurrent raw and base64 uploads save one image, keep corrections on retry, and delete it with the entry', async (t) => {
   const bytes = await readFile(new URL('./fixtures/ocr.png', import.meta.url))
   const readImage = t.mock.fn(async () => {
@@ -157,6 +202,9 @@ test('currency preferences persist and guide local capture without overriding ex
   })
   assert.match(hotel.message, /待支付/)
   const { data } = await request('ledger')
+  assert.ok(hotel.message.includes(data.today + '（日期待核对）'))
+  assert.doesNotMatch(hotel.message, /备注/)
+  assert.ok(data.items.every((item) => item.dateNeedsReview && item.needsReview))
   assert.deepEqual(data.preferences, prefs)
   assert.deepEqual(
     data.items.map((row) => [row.currency, row.minor, row.status]),

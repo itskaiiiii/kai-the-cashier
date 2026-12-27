@@ -1,4 +1,4 @@
-import { categories, types, currencies, decimals, displayAmount, report } from './ledger.js'
+import { categories, types, currencies, decimals, displayAmount, recentEntries, report } from './ledger.js'
 import {
   esc,
   icon,
@@ -155,9 +155,10 @@ function render() {
         ? `<div class="dashboard">
       ${overview(current, prior, month, data.today, currency)}
       ${upload(data.recognition)}
-      <section class="panel recent"><div class="heading"><h2>最近账单</h2>
-        <button class="subtle" data-action="list">查看全部 ${icon('next', 14)}</button></div>
-        ${rows(thisMonth.slice(0, 6))}
+      <section class="panel recent"><div class="heading">
+        <div class="tools"><h2>最近入账</h2><small>全部月份</small></div>
+        <button class="subtle" data-action="list">按月查看 ${icon('next', 14)}</button></div>
+        ${rows(recentEntries(filtered), { fullDate: true })}
       </section>
       ${breakdown(current, currency)}
     </div>`
@@ -233,9 +234,9 @@ function matching() {
   )
 }
 
-function rows(items) {
+function rows(items, options) {
   return (
-    items.map((i) => row(i, data.today)).join('') ||
+    items.map((i) => row(i, data.today, options)).join('') ||
     `<div class="empty">没有符合条件的账单<button data-action="add" class="subtle">${icon(
       'plus',
       15
@@ -299,6 +300,12 @@ function editor(item = {}, warning = '') {
   const currency = item.currency || data.preferences.currency
   const amount = item.minor ? (item.minor / 10 ** decimals(currency)).toFixed(decimals(currency)) : ''
   const source = { manual: '手动填写', local: '本机识别', ai: 'AI 识别' }[item.method]
+  const review = [
+    item.dateNeedsReview && '交易日期不确定，请核对下方日期后保存。',
+    item.similar && '有一笔相似交易，请检查是否重复。',
+  ]
+    .filter(Boolean)
+    .join('')
   modal(
     sample ? '示例账单' : id ? '修改账单' : '记一笔',
     `<form id="entry" data-id="${id}">
@@ -318,13 +325,7 @@ function editor(item = {}, warning = '') {
       )}文字记账</button></div><p class="muted">${recognizeHint()}</p>`
         : ''
     }
-    ${
-      item.needsReview
-        ? `<p class="notice">${
-            item.similar ? '有一笔相似交易，请检查是否重复。' : '已自动入账，请核对识别结果。'
-          }</p>`
-        : ''
-    }
+    ${item.needsReview ? `<p class="notice">${review || '请核对识别结果后保存。'}</p>` : ''}
     <label>商户或名称<input name="merchant" required maxlength="120" value="${esc(
       item.merchant
     )}" placeholder="例如 星巴克"></label>

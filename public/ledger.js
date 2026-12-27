@@ -45,6 +45,21 @@ export function dateKey(date = new Date()) {
   ].join('-')
 }
 
+export function validDate(date) {
+  return (
+    typeof date === 'string' &&
+    /^\d{4}-\d\d-\d\d$/.test(date) &&
+    date >= '1900-01-01' &&
+    Number.isFinite(Date.parse(date)) &&
+    new Date(date).toISOString().slice(0, 10) === date
+  )
+}
+
+export function recentEntries(items) {
+  // createdAt is UTC ISO text. Keep the original ledger order for ties and preview rows.
+  return [...items].sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')).slice(0, 6)
+}
+
 export function displayAmount(minor, currency, symbol = true) {
   const digits = decimals(currency)
   return (minor / 10 ** digits).toLocaleString('en-US', {
