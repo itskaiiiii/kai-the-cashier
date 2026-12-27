@@ -1,0 +1,10 @@
+.env
+.env.*
+!.env.example
+.cache/
+data/
+*.sqlite*
+*.db*
+node_modules/
+.DS_Store
+*.signed.shortcut

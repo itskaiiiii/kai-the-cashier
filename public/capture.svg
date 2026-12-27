@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 344 175" fill="none">
+ <title>暹罗猫 Kai 拿着小票和铅笔记账</title>
+ <defs>
+   <path id="head" d="M102 64Q90 13 100 15Q109 15 133 37Q157 30 181 37Q205 13 214 14Q224 14 213 63C237 94 201 117 158 118C114 118 79 95 102 64Z"/>
+   <clipPath id="cat"><use href="#head"/></clipPath>
+   <g id="eye">
+     <ellipse rx="9.3" ry="10.6" fill="#80D6FF" stroke="#281E1E" stroke-width="2.7"/>
+     <ellipse cy="-1.5" rx="5" ry="7" fill="#211D23"/>
+     <circle cx="-2.9" cy="-5" r="2.7" fill="white"/>
+   </g>
+ </defs>
+ <ellipse cx="174" cy="155" rx="118" ry="9" fill="#FBCB9D"/>
+ <g stroke="#28231F" stroke-linecap="round" stroke-linejoin="round" stroke-width="3.8">
+   <path fill="#584041" d="M120 149C98 161 66 152 64 132C62 117 69 101 56 99C44 98 46 86 55 84C99 78 71 140 108 128Z"/>
+   <path d="M55 90Q72 88 73 106" stroke="#866258" stroke-width="3.5"/>
+   <path fill="#FFF1D9" d="M112 101Q97 119 96 150Q95 155 104 155H216Q228 154 222 137L205 100Z"/>
+   <use href="#head" fill="#FFF1D9" stroke="none"/>
+   <g clip-path="url(#cat)" stroke="none">
+    <path fill="#50383A" d="M93 72Q110 49 136 40L99 5H86ZM179 39Q207 49 221 72L226 5H211Z"/>
+    <path fill="#D58D81" d="M107 50Q101 26 105 28L122 41ZM194 40Q212 22 211 28L208 50Z"/>
+    <path fill="#E6C4A4" d="M108 80C109 59 130 44 150 43Q157 43 165 42C189 41 207 64 207 79Q206 100 157 114Q107 100 108 80Z"/>
+    <path fill="#664747" d="M113 80C113 65 126 50 140 50Q150 50 158 46Q166 50 175 49C190 48 202 63 202 79C202 97 176 109 158 110C139 109 113 98 113 80Z"/>
+    <path fill="#4E3739" d="M121 80Q130 52 147 60Q158 65 169 59Q189 52 194 79Q181 100 158 103Q136 100 121 80Z"/>
+    <ellipse cx="158" cy="88" rx="18" ry="12" fill="#BD9080"/>
+    <use href="#eye" x="137" y="72"/>
+    <use href="#eye" x="179" y="71"/>
+    <path d="m120 84 2-3m4 4 2-3m61 2 2-3m4 2 2-3" stroke="#F6A098" stroke-width="3.3"/>
+   </g>
+   <use href="#head"/>
+   <path d="M154 80Q158 78 162 80L158 84Z" fill="#28231F" stroke-width="2.5"/>
+   <path d="M149 87Q153 93 158 85Q163 93 168 86" stroke-width="3"/>
+   <path d="m104 82-15-3m16 11-15 3m121-15 15-4m-14 12 11 2" stroke-width="2.7"/>
+   <path d="M111 112Q143 124 179 108L193 141 120 148Z" fill="#ff8540"/>
+   <g transform="rotate(12 197 126)">
+    <path d="m146 111 8-6 7 4 7-7 8 4 8-7 7 5 7-7 8 4 8-6 8 5 7-6 8 5 7-6 7 5-6 50-6-4-8 6-7-4-8 6-7-5-7 6-8-4-8 5-7-4-7 6-7-5-8 6-7-4-8 6Z" fill="#fffefb" stroke-width="3.4"/>
+    <path d="m163 115 34-2m15-1 20-1m-70 13 48-3m10 0 11-1m-71 15 23-1" stroke="#9a8776" stroke-width="3.4"/>
+    <path d="m205 133 24-2" stroke="#ff7533" stroke-width="4"/>
+   </g>
+   <path d="M113 118Q111 101 128 101Q136 101 143 111C150 120 140 132 129 128Q119 126 113 118Z" fill="#664747"/>
+   <path d="m132 124-3-3m9-1-3-3" stroke-width="2.8"/>
+   <path d="M220 119Q215 107 219 100L248 48Q251 43 256 45L263 49Q269 52 265 58L235 112Z" fill="#ff8035" stroke-width="3.4"/>
+   <path d="m242 58 17 10m-21-3 17 10M219 100l16 12-15 7Z" fill="#ffdfaf" stroke-width="3.2"/>
+   <path d="m219 112 7 5-6 2Z" fill="#28231F"/>
+   <path d="M228 131Q238 131 242 121C248 121 254 110 247 105Q238 97 229 105Q217 108 219 118Q220 125 229 124Q223 128 228 131Z" fill="#664747"/>
+   <path d="m235 109-5 3m9 4-4 2" stroke-width="2.8"/>
+ </g>
+ <g stroke-linejoin="round" stroke-linecap="round">
+  <path d="M54 21q2 17 16 19-14 3-16 19-2-16-16-19 14-2 16-19Z" fill="#ffc442" stroke="#2b241d" stroke-width="2.8"/>
+  <path d="M290 91q1 13 12 15-11 2-12 15-2-13-12-15 10-2 12-15Z" fill="#ffc442" stroke="#2b241d" stroke-width="2.6"/>
+  <path d="M228 37l8-12m-4 18 12-5M37 117l-8 8m12 0-2 9" stroke="#fa7738" stroke-width="3.7"/>
+  <circle cx="297" cy="44" r="4" fill="#FFA15B"/><circle cx="83" cy="62" r="2.5" fill="#F9A151"/>
+ </g>
+</svg>

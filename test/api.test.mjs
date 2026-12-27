@@ -1,0 +1,186 @@
+import assert from 'node:assert/strict'
+import { once } from 'node:events'
+import { readFile } from 'node:fs/promises'
+import test from 'node:test'
+import { createApp } from '../server.mjs'
+
+async function client(t, options = {}) {
+  const server = createApp({ database: ':memory:', ...options })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => new Promise((resolve) => server.close(resolve)))
+  const base = 'http://127.0.0.1:' + server.address().port + '/api/'
+
+  return async function request(
+    path,
+    { method = 'GET', json, body, headers, status = 200, browser = true } = {}
+  ) {
+    const response = await fetch(base + path, {
+      method,
+      body: json === undefined ? body : JSON.stringify(json),
+      headers: {
+        ...(browser && { 'X-Kai': '1' }),
+        ...(json !== undefined && { 'Content-Type': 'application/json' }),
+        ...headers,
+      },
+    })
+    assert.equal(response.status, status, method + ' ' + path)
+    const data = response.headers.get('content-type').startsWith('image/')
+      ? Buffer.from(await response.arrayBuffer())
+      : await response.json()
+    if (status >= 400) assert.ok(data.message)
+    return { data, headers: response.headers }
+  }
+}
+
+const entry = {
+  merchant: 'Kai Coffee',
+  category: 'dining',
+  amount: '12.34',
+  currency: 'USD',
+  date: '2026-12-27',
+  type: 'expense',
+  status: 'posted',
+}
+
+test('login gates the ledger, shortcut bearer permits capture only, logout invalidates the cookie', async (t) => {
+  assert.throws(() => createApp({ host: '0.0.0.0' }), /KAI_PASSWORD/)
+  const password = 'example-password'
+  const request = await client(t, { password })
+  await request('ledger', { status: 401 })
+  await request('token', { method: 'POST', status: 401 })
+  await request('login', { method: 'POST', json: { password: 'wrong' }, status: 401 })
+  const login = await request('login', { method: 'POST', json: { password } })
+  const cookie = login.headers.get('set-cookie').split(';')[0]
+  const {
+    data: { token },
+  } = await request('token', { method: 'POST', headers: { cookie } })
+  const headers = { authorization: 'Bearer ' + token }
+  const shortcut = { method: 'POST', browser: false, body: 'Kai Coffee\nTotal $12.34' }
+  await request('capture', { ...shortcut, headers: { authorization: 'Bearer invalid' }, status: 401 })
+  await request('capture', { ...shortcut, headers })
+  await request('ledger', { headers, status: 401 })
+  const { data } = await request('ledger', { headers: { cookie } })
+  assert.equal(data.items.length, 1)
+  assert.equal(data.items[0].minor, 1234)
+  assert.equal(data.items[0].cardLast4, '')
+  await request('logout', { method: 'POST', headers: { cookie } })
+  await request('ledger', { headers: { cookie }, status: 401 })
+})
+
+test('passwordless API blocks cross-origin reads and unmarked writes', async (t) => {
+  const request = await client(t)
+  await request('ledger', { headers: { origin: 'https://example.org' }, status: 403 })
+  await request('capture', { method: 'POST', browser: false, body: 'Lunch $2', status: 403 })
+  assert.deepEqual((await request('ledger')).data.items, [])
+})
+
+test('concurrent raw and base64 uploads save one image, keep corrections on retry, and delete it with the entry', async (t) => {
+  const bytes = await readFile(new URL('./fixtures/ocr.png', import.meta.url))
+  const readImage = t.mock.fn(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 15))
+    return 'Kai Coffee\n2026-12-27\n小计 $10.00\nTotal $12.34'
+  })
+  const request = await client(t, { readImage })
+  const upload = { method: 'POST', body: bytes, headers: { 'Content-Type': 'image/png' } }
+  const responses = await Promise.all([
+    request('capture', upload),
+    request('capture', {
+      method: 'POST',
+      json: { image: 'data:image/png;base64,' + bytes.toString('base64') },
+    }),
+  ])
+  assert.equal(readImage.mock.callCount(), 1)
+  assert.deepEqual(responses.map((r) => r.data.duplicate).sort(), [false, true])
+  const id = responses[0].data.transaction.id
+  assert.equal(responses[1].data.url, '/?edit=' + id)
+  const path = 'entries/' + id
+  const image = await request(path + '/image')
+  assert.equal(image.headers.get('content-type'), 'image/png')
+  assert.deepEqual(image.data, bytes)
+
+  await request(path, { method: 'PUT', json: { ...entry, amount: '14.25', cardLast4: '0089' } })
+  const { data: retry } = await request('capture', upload)
+  assert.equal(retry.duplicate, true)
+  assert.match(retry.message, /14\.25.*0089/)
+  const {
+    data: { items },
+  } = await request('ledger')
+  assert.equal(items.length, 1)
+  assert.equal(items[0].minor, 1425)
+  assert.equal(items[0].hasImage, true)
+  assert.equal(items[0].needsReview, false)
+  await request(path, { method: 'DELETE' })
+  await request(path + '/image', { status: 404 })
+  assert.deepEqual((await request('ledger')).data.items, [])
+  assert.equal((await request('capture', upload)).data.duplicate, false)
+})
+
+test('AI retry after an error saves the image and flags a similar transaction for review', async (t) => {
+  const extract = t.mock.fn(async () => ({ ...entry, method: 'ai' }))
+  extract.mock.mockImplementationOnce(async () => {
+    throw Error('识别失败')
+  })
+  const readImage = t.mock.fn()
+  const request = await client(t, { apiKey: 'test-only', extract, readImage })
+  const image = await readFile(new URL('./fixtures/ocr.png', import.meta.url))
+  const capture = { method: 'POST', json: { image: image.toString('base64') } }
+  await request('entries', { method: 'POST', json: entry, status: 201 })
+  await request('capture', { ...capture, status: 422 })
+  const { data } = await request('capture', capture)
+  assert.equal(readImage.mock.callCount(), 0)
+  assert.equal(extract.mock.callCount(), 2)
+  assert.deepEqual(extract.mock.calls[1].arguments[0].image.bytes, image)
+  assert.equal(data.duplicate, false)
+  assert.match(data.message, /可能重复/)
+  const {
+    data: { items },
+  } = await request('ledger')
+  assert.equal(items.length, 2)
+  assert.equal(items[0].method, 'ai')
+  assert.equal(items[0].similar, true)
+  assert.equal(items[0].needsReview, true)
+})
+
+test('currency preferences persist and guide local capture without overriding explicit currencies', async (t) => {
+  const request = await client(t)
+  const prefs = { currency: 'CNY', rates: { JPY: '0.045', USD: '7.12' } }
+  await request('settings', { method: 'PUT', json: prefs })
+  await request('settings', { method: 'PUT', json: { ...prefs, rates: { USD: '0' } }, status: 400 })
+  const snack = { method: 'POST', json: { text: '咖啡店\n实付 23.90' } }
+  await request('capture', snack)
+  assert.equal((await request('capture', snack)).data.duplicate, true)
+  const { data: hotel } = await request('capture', {
+    method: 'POST',
+    body: 'Kai Hotel\nBooking confirmation\nTotal JPY 10,000\nPay at hotel',
+  })
+  assert.match(hotel.message, /待支付/)
+  const { data } = await request('ledger')
+  assert.deepEqual(data.preferences, prefs)
+  assert.deepEqual(
+    data.items.map((row) => [row.currency, row.minor, row.status]),
+    [
+      ['JPY', 10000, 'pending'],
+      ['CNY', 2390, 'posted'],
+    ]
+  )
+})
+
+test('invalid inputs and failed recognition leave the ledger unchanged', async (t) => {
+  const request = await client(t)
+  await request('capture', { method: 'POST', body: ' ', status: 400 })
+  await request('capture', { method: 'POST', body: 'Kai Coffee', status: 422 })
+  await request('capture', { method: 'POST', json: { image: 'broken' }, status: 415 })
+  for (const invalid of [
+    { date: '2026-02-29' },
+    { amount: '0' },
+    { amount: '12.001' },
+    { cardLast4: '12345' },
+  ]) {
+    await request('entries', { method: 'POST', json: { ...entry, ...invalid }, status: 400 })
+  }
+  assert.deepEqual((await request('ledger')).data.items, [])
+  const { data } = await request('entries', { method: 'POST', json: entry, status: 201 })
+  assert.equal(data.method, 'manual')
+  assert.equal(data.minor, 1234)
+})
