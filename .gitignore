@@ -10,3 +10,4 @@ node_modules/
 .DS_Store
 *.signed.shortcut
 backups/
+/.AGENT.md
