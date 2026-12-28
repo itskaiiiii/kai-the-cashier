@@ -59,6 +59,25 @@ export function stepMonth(month, n) {
   return dateKey(new Date(year, m - 1 + n, 1)).slice(0, 7)
 }
 export const monthLabel = (month) => `${month.slice(0, 4)} 年 ${Number(month.slice(-2))} 月`
+
+export function releaseInfo(release) {
+  if (!release) return ''
+  const { version, commit, updatedAt } = release
+  const label = typeof version === 'string' && version.trim() ? ' v' + esc(version.trim()) : ''
+  const revision =
+    typeof commit === 'string' && /^[a-f0-9]{40}$/i.test(commit)
+      ? ` · <span title="提交号 ${commit}">${commit.slice(0, 7)}</span>`
+      : ''
+  const date = typeof updatedAt === 'string' && new Date(updatedAt)
+  let updated = ''
+  if (date && Number.isFinite(date.getTime())) {
+    const local = dateKey(date) + ' ' + date.toTimeString().slice(0, 5)
+    updated = `<span>更新时间 <time datetime="${date.toISOString()}">${local}</time></span>`
+  }
+  if (!label && !revision && !updated) return ''
+  return `<footer class="release muted"><span>Kai${label}${revision}</span>${updated}</footer>`
+}
+
 export const colors = {
   dining: '#ff8045',
   shopping: '#a89ae7',

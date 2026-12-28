@@ -6,6 +6,7 @@ import {
   styleSelects,
   stepMonth,
   monthLabel,
+  releaseInfo,
   examples,
   row,
   overview,
@@ -436,6 +437,7 @@ function settings() {
         ? '<button class="wide secondary" type="button" data-action="logout">退出登录</button>'
         : ''
     }
+    ${releaseInfo(data.release)}
   </form>`
   )
 }

@@ -3,6 +3,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { mkdirSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { Ledger, UserError } from './lib/store.mjs'
+import { version, commit } from './lib/version.mjs'
 import { ocr } from './lib/ocr.mjs'
 import { recognize, DEFAULT_MODEL } from './lib/recognition.mjs'
 import { dateKey, displayAmount, categories, types } from './public/ledger.js'
@@ -113,6 +114,7 @@ export function createApp({
   if ((!localHosts.includes(host) || password) && password.trim().length < 12)
     throw Error('开启网络访问或登录时，必须在 .env 中设置至少 12 位的 KAI_PASSWORD。')
   const ledger = new Ledger(database)
+  const release = { version, commit, updatedAt: ledger.activateRelease(commit) }
   const sessions = new Map()
   const attempts = new Map()
   const active = new Map()
@@ -219,6 +221,7 @@ export function createApp({
       return json(res, {
         items: ledger.list(),
         preferences: ledger.preferences,
+        release,
         today: dateKey(),
         requiresLogin: !!password,
         recognition: apiKey ? model : process.platform === 'darwin' ? 'local' : 'text',

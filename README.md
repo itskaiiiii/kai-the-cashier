@@ -64,7 +64,8 @@ nano .env
 
 ```sh
 docker compose config --quiet
-docker compose up -d --build
+docker compose build --build-arg KAI_COMMIT="$(git rev-parse HEAD)" kai
+docker compose up -d
 docker compose ps
 docker compose logs --tail=50 kai caddy
 ```
@@ -118,6 +119,10 @@ sudo docker compose ps
 ```
 
 先在仓库的 Actions → Kai CI 查看测试结果。服务器日志中的「部署成功」和提交号表示已经上线。若显示「尚未通过」，可等下次检查。`kai-deploy.service` 是一次性任务，执行结束后显示 `inactive` 属正常现象，应确认 `kai-deploy.timer` 仍在运行。
+
+在手机或电脑刷新网页并登录，打开「设置」，底部显示 Kai 版本号、运行代码的提交号前 7 位和更新时间。时间按设备时区显示，记录这个账本切换到当前提交的时间。同版本重启或仅更新文档、跳过镜像重建时，时间和提交号都保持不变。
+
+自动部署通过 `git archive` 把提交号写入镜像，无需调整定时器。手动构建时，上面的 `KAI_COMMIT` 参数传入当前检出的提交号。Mac 原生运行在启动时读取 Git 提交号。无法确定提交号时只显示版本号。
 
 ### 哪些改动会部署
 
@@ -278,7 +283,7 @@ npm start
 
 ```sh
 backup="$HOME/kai-backup-YYYYMMDD-HHMMSS"
-docker compose build kai
+docker compose build --build-arg KAI_COMMIT="$(git rev-parse HEAD)" kai
 test -s "$backup/kai.sqlite" && tar -C "$backup" -cf - . | \
   docker compose run --rm -T --no-deps kai sh -ec \
   'test -z "$(ls -A /data)" && tar --no-same-owner --no-overwrite-dir -C /data -xf -'
@@ -288,7 +293,7 @@ test -s "$backup/kai.sqlite" && tar -C "$backup" -cf - . | \
 
 ### 更新代码
 
-- **云端**。在原项目目录运行 `git pull --ff-only`、`docker compose pull caddy`、`docker compose build --pull kai`、`docker compose up -d`。如果自定义了 Caddyfile，更新后还需重新加载 Caddy 配置。
+- **云端**。在原项目目录运行 `git pull --ff-only`、`docker compose pull caddy`、`docker compose build --pull --build-arg KAI_COMMIT="$(git rev-parse HEAD)" kai`、`docker compose up -d`。如果自定义了 Caddyfile，更新后还需重新加载 Caddy 配置。
 - **Mac**。停止 Kai，运行 `git pull --ff-only`，再按原方式启动。安装脚本会保留原配置和数据。
 
 <a id="faq"></a>

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Ledger } from '../lib/store.mjs'
 import { toMinor, totalIn, recentEntries, report } from '../public/ledger.js'
-import { row } from '../public/ui.js'
+import { releaseInfo, row } from '../public/ui.js'
 
 const common = {
   merchant: 'Test',
@@ -15,6 +15,35 @@ const common = {
   status: 'posted',
   currency: 'USD',
 }
+
+test('settings show a short commit and local update time, omitting unavailable build data', () => {
+  const version = '0.1.0'
+  const commit = '1234567890abcdef'.repeat(2) + '12345678'
+  const updatedAt = new Date(2026, 11, 27, 9, 5, 30).toISOString()
+  const footer = releaseInfo({ version, commit, updatedAt })
+  assert.match(footer, /Kai v0\.1\.0/)
+  assert.match(footer, />1234567</)
+  assert.match(footer, /更新时间 .*2026-12-27 09:05/)
+  assert.doesNotMatch(releaseInfo({ version, commit: null, updatedAt: null }), /更新时间|1970|null/)
+  assert.doesNotMatch(releaseInfo({ version, commit: 'unknown', updatedAt: 'invalid' }), /Invalid|unknown/)
+})
+
+test('a new commit updates the activation time, restarting the same commit preserves it', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'kai-test-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const name = join(dir, 'test.sqlite')
+  const start = '2026-12-27T20:05:00.000Z'
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse(start) })
+  const first = new Ledger(name)
+  assert.equal(first.activateRelease('a'.repeat(40)), start)
+  first.close()
+  t.mock.timers.tick(60000)
+  const second = new Ledger(name)
+  assert.equal(second.activateRelease(null), null)
+  assert.equal(second.activateRelease('a'.repeat(40)), start)
+  assert.equal(second.activateRelease('b'.repeat(40)), '2026-12-27T20:06:00.000Z')
+  second.close()
+})
 
 test('currency precision and half-up conversion are exact', () => {
   assert.equal(toMinor('32.09', 'USD'), 3209)

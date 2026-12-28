@@ -10,6 +10,10 @@ COPY lib/ ./lib/
 COPY public/ ./public/
 COPY docs/iphone.md ./docs/
 
+# Optional for manual builds without git archive metadata.
+ARG KAI_COMMIT
+ENV KAI_COMMIT=${KAI_COMMIT}
+
 USER node
 EXPOSE 4317
 CMD ["node", "server.mjs"]
