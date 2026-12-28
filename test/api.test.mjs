@@ -33,6 +33,7 @@ async function client(t, options = {}) {
   }
 }
 
+const receipt = await readFile(new URL('./fixtures/ocr.png', import.meta.url))
 const entry = {
   merchant: 'Kai Coffee',
   category: 'dining',
@@ -121,19 +122,36 @@ test('shortcut shows the saved date and note, then uses the corrected entry on r
   assert.equal(items[0].dateNeedsReview, false)
 })
 
-test('concurrent raw and base64 uploads save one image, keep corrections on retry, and delete it with the entry', async (t) => {
-  const bytes = await readFile(new URL('./fixtures/ocr.png', import.meta.url))
+test('captures without review keep only the fingerprint for both posted and pending payments', async (t) => {
+  for (const status of ['posted', 'pending']) {
+    const extract = t.mock.fn(async () => ({ ...entry, status, method: 'ai', needsReview: false }))
+    const request = await client(t, { apiKey: 'test-only', extract })
+    const upload = { method: 'POST', body: receipt }
+    const { data } = await request('capture', upload)
+    const [saved] = (await request('ledger')).data.items
+    assert.equal(saved.status, status)
+    assert.equal(saved.needsReview, false)
+    assert.equal(saved.hasImage, false)
+    await request('entries/' + saved.id + '/image', { status: 404 })
+    const { data: retry } = await request('capture', upload)
+    assert.equal(retry.duplicate, true)
+    assert.equal(retry.transaction.id, data.transaction.id)
+    assert.equal(extract.mock.callCount(), 1)
+  }
+})
+
+test('concurrent raw and base64 uploads keep one undated receipt until correction and deduplicate retries', async (t) => {
   const readImage = t.mock.fn(async () => {
     await new Promise((resolve) => setTimeout(resolve, 15))
-    return 'Kai Coffee\n2026-12-27\n小计 $10.00\nTotal $12.34'
+    return 'Kai Coffee\n小计 $10.00\nTotal $12.34'
   })
   const request = await client(t, { readImage })
-  const upload = { method: 'POST', body: bytes, headers: { 'Content-Type': 'image/png' } }
+  const upload = { method: 'POST', body: receipt, headers: { 'Content-Type': 'image/png' } }
   const responses = await Promise.all([
     request('capture', upload),
     request('capture', {
       method: 'POST',
-      json: { image: 'data:image/png;base64,' + bytes.toString('base64') },
+      json: { image: 'data:image/png;base64,' + receipt.toString('base64') },
     }),
   ])
   assert.equal(readImage.mock.callCount(), 1)
@@ -141,25 +159,43 @@ test('concurrent raw and base64 uploads save one image, keep corrections on retr
   const id = responses[0].data.transaction.id
   assert.equal(responses[1].data.url, '/?edit=' + id)
   const path = 'entries/' + id
+  const [saved] = (await request('ledger')).data.items
+  assert.equal(saved.dateNeedsReview, true)
+  assert.equal(saved.hasImage, true)
   const image = await request(path + '/image')
   assert.equal(image.headers.get('content-type'), 'image/png')
-  assert.deepEqual(image.data, bytes)
+  assert.deepEqual(image.data, receipt)
 
   await request(path, { method: 'PUT', json: { ...entry, amount: '14.25', cardLast4: '0089' } })
+  await request(path + '/image', { status: 404 })
   const { data: retry } = await request('capture', upload)
   assert.equal(retry.duplicate, true)
   assert.match(retry.message, /14\.25.*0089/)
+  assert.equal(readImage.mock.callCount(), 1)
+  await request(path + '/image', { status: 404 })
   const {
     data: { items },
   } = await request('ledger')
   assert.equal(items.length, 1)
   assert.equal(items[0].minor, 1425)
-  assert.equal(items[0].hasImage, true)
+  assert.equal(items[0].hasImage, false)
   assert.equal(items[0].needsReview, false)
   await request(path, { method: 'DELETE' })
-  await request(path + '/image', { status: 404 })
   assert.deepEqual((await request('ledger')).data.items, [])
   assert.equal((await request('capture', upload)).data.duplicate, false)
+})
+
+test('a flagged receipt survives invalid edits and is removed when confirmed without changes', async (t) => {
+  const extract = async () => ({ ...entry, method: 'ai', needsReview: true })
+  const request = await client(t, { apiKey: 'test-only', extract })
+  const { data } = await request('capture', { method: 'POST', body: receipt })
+  const path = 'entries/' + data.transaction.id
+  await request(path, { method: 'PUT', json: { ...entry, amount: '0' }, status: 400 })
+  assert.deepEqual((await request(path + '/image')).data, receipt)
+  const { data: saved } = await request(path, { method: 'PUT', json: entry })
+  assert.equal(saved.needsReview, false)
+  assert.equal(saved.hasImage, false)
+  await request(path + '/image', { status: 404 })
 })
 
 test('AI retry after an error saves the image and flags a similar transaction for review', async (t) => {
@@ -169,14 +205,13 @@ test('AI retry after an error saves the image and flags a similar transaction fo
   })
   const readImage = t.mock.fn()
   const request = await client(t, { apiKey: 'test-only', extract, readImage })
-  const image = await readFile(new URL('./fixtures/ocr.png', import.meta.url))
-  const capture = { method: 'POST', json: { image: image.toString('base64') } }
+  const capture = { method: 'POST', json: { image: receipt.toString('base64') } }
   await request('entries', { method: 'POST', json: entry, status: 201 })
   await request('capture', { ...capture, status: 422 })
   const { data } = await request('capture', capture)
   assert.equal(readImage.mock.callCount(), 0)
   assert.equal(extract.mock.callCount(), 2)
-  assert.deepEqual(extract.mock.calls[1].arguments[0].image.bytes, image)
+  assert.deepEqual(extract.mock.calls[1].arguments[0].image.bytes, receipt)
   assert.equal(data.duplicate, false)
   assert.match(data.message, /可能重复/)
   const {
@@ -186,6 +221,19 @@ test('AI retry after an error saves the image and flags a similar transaction fo
   assert.equal(items[0].method, 'ai')
   assert.equal(items[0].similar, true)
   assert.equal(items[0].needsReview, true)
+  assert.equal(items[0].hasImage, true)
+  const path = 'entries/' + items[0].id
+  assert.deepEqual((await request(path + '/image')).data, receipt)
+  await request(path, { method: 'DELETE' })
+  await request(path + '/image', { status: 404 })
+})
+
+test('manual entries from older clients discard attached images', async (t) => {
+  const request = await client(t)
+  const json = { ...entry, image: receipt.toString('base64') }
+  const { data } = await request('entries', { method: 'POST', json, status: 201 })
+  assert.equal(data.hasImage, false)
+  await request('entries/' + data.id + '/image', { status: 404 })
 })
 
 test('currency preferences persist and guide local capture without overriding explicit currencies', async (t) => {

@@ -101,3 +101,30 @@ test('restart reopens existing transactions, settings and capture key', (t) => {
   assert.equal(second.preferences.rates.CNY, '0.14')
   second.close()
 })
+
+test('SQLite retains only unreviewed photos across restarts and keeps fingerprints after confirmation', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'kai-test-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const name = join(dir, 'test.sqlite')
+  const image = { mime: 'image/png', bytes: new Uint8Array([1, 2, 3]) }
+  const input = { ...common, amount: '4.50' }
+  const first = new Ledger(name)
+  const clean = first.insert(input, { image, method: 'local', fingerprint: 'clean' })
+  const flagged = first.insert(
+    { ...input, amount: '7.25', needsReview: true },
+    { image, method: 'ai', fingerprint: 'flagged' }
+  )
+  first.close()
+
+  const second = new Ledger(name)
+  assert.deepEqual({ ...second.image(clean.id) }, { mime: null, image: null })
+  assert.deepEqual({ ...second.image(flagged.id) }, { mime: image.mime, image: image.bytes })
+  const confirmed = second.update(flagged.id, { ...input, amount: '7.25' })
+  second.close()
+
+  const third = new Ledger(name)
+  assert.deepEqual({ ...third.image(flagged.id) }, { mime: null, image: null })
+  assert.deepEqual(third.find('flagged'), confirmed)
+  assert.deepEqual(third.find('clean'), clean)
+  third.close()
+})

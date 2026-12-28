@@ -27,7 +27,6 @@ let data,
   filter = '',
   preview = false
 let timeout,
-  attachment,
   busy = false
 const activeItems = () => (preview ? examples(data.today) : data.items)
 const currenciesInUse = () => [
@@ -54,7 +53,11 @@ async function request(path, method = 'GET', body) {
     login()
     throw Error('请登录账本')
   }
-  if (!response.ok) throw Error(result.message || '操作失败，请重试')
+  if (!response.ok) {
+    const error = Error(result.message || '操作失败，请重试')
+    error.status = response.status
+    throw error
+  }
   return result
 }
 
@@ -294,12 +297,15 @@ function recognizeHint() {
     : '将提交到 OpenAI 识别，成功后直接入账。'
 }
 
-function editor(item = {}, warning = '') {
+function editor(item = {}, { warning, file } = {}) {
   const sample = item.id?.startsWith('sample')
   const id = sample ? '' : item.id || ''
   const currency = item.currency || data.preferences.currency
   const amount = item.minor ? (item.minor / 10 ** decimals(currency)).toFixed(decimals(currency)) : ''
   const source = { manual: '手动填写', local: '本机识别', ai: 'AI 识别' }[item.method]
+  const previewUrl = file && URL.createObjectURL(file)
+  if (previewUrl) sheet.addEventListener('close', () => URL.revokeObjectURL(previewUrl), { once: true })
+  const saveLabel = sample ? '另存为我的账单' : !id ? '保存账单' : item.needsReview ? '确认并保存' : '保存修改'
   const review = [
     item.dateNeedsReview && '交易日期不确定，请核对下方日期后保存。',
     item.similar && '有一笔相似交易，请检查是否重复。',
@@ -312,7 +318,7 @@ function editor(item = {}, warning = '') {
     ${sample ? '<p class="notice">这是示例，修改后可以另存为自己的账单。</p>' : ''}
     ${warning ? `<p class="notice">${esc(warning)}</p>` : ''}
     ${
-      !item.id && !attachment
+      !item.id && !file
         ? `<div class="add-options">${
             data.recognition !== 'text'
               ? `<button type="button" class="secondary" data-action="upload">${icon(
@@ -346,17 +352,18 @@ function editor(item = {}, warning = '') {
     )}" placeholder="仅记录尾号"></label>
     <label>备注 <small>选填</small><input name="note" maxlength="500" value="${esc(item.note)}"></label>
     ${
-      item.hasImage || attachment
+      item.hasImage || previewUrl
         ? `<details><summary>查看账单图片</summary><img class="receipt" src="${
-            attachment ? attachment.url : '/api/entries/' + id + '/image'
+            previewUrl || '/api/entries/' + id + '/image'
           }" alt="账单"></details>`
         : ''
     }
     ${source ? `<small>${source}</small>` : ''}
+    ${item.hasImage ? '<p class="notice">保存后将删除这张图片，账单会保留。</p>' : ''}
     <p class="error"></p><div class="tools actions">${
       id ? button('remove', '删除账单', 'trash', 'danger round') : ''
     }
-    <button class="primary wide">${id ? '保存修改' : sample ? '另存为我的账单' : '保存账单'}</button></div>
+    <button class="primary wide">${saveLabel}</button></div>
   </form>`
   )
 }
@@ -409,7 +416,7 @@ function settings() {
         ? ' 在 .env 配置 OPENAI_API_KEY 并重启，可启用云端 AI。届时图片和文字会发送给 OpenAI。'
         : ' 图片内容不会自动打码。'
     }</p>
-      <p class="muted">账单与上传的图片保存在服务器本地。文字输入只保留提取出的字段。</p>
+      <p class="muted">只有待核对的账单会暂存图片，确认保存后自动删除。文字输入只保留提取出的字段。</p>
     </details>
     <details><summary>iPhone 快捷指令</summary><p class="muted">使用手机能访问的账本地址，末尾加上 /api/capture。令牌只用于新增账单，请勿分享。</p>
       <a href="/iphone" target="_blank" rel="noopener">安装说明与邮件自动化 ${icon('upRight', 15)}</a>
@@ -433,22 +440,21 @@ function settings() {
   )
 }
 
-function clearAttachment() {
-  if (attachment) URL.revokeObjectURL(attachment.url)
-  attachment = null
-}
-
 function resetFilters() {
   query = category = filter = ''
 }
 
 async function afterSave(id, message) {
-  localStorage.setItem('hidePreview', '1')
   sheet.close()
-  clearAttachment()
   selected = ''
   resetFilters()
-  await refresh(true)
+  try {
+    localStorage.setItem('hidePreview', '1')
+    await refresh(true)
+  } catch {
+    if (data) toast('账单已保存，请刷新页面查看。')
+    return
+  }
   const saved = data.items.find((i) => i.id === id)
   if (saved) {
     month = saved.date.slice(0, 7)
@@ -469,12 +475,10 @@ async function capture(body) {
     await afterSave(result.transaction.id, result.message)
   } catch (error) {
     if (!data) return
-    if (body.text) textEntry(body.text, error.message)
-    else {
-      clearAttachment()
-      attachment = { file: body, url: URL.createObjectURL(body) }
-      editor({}, error.message + ' 可以手动填写并保留图片。')
-    }
+    if (!(body instanceof Blob)) return textEntry(body.text, error.message)
+    if (!error.status || error.status >= 500)
+      return modal('无法确认入账结果', '<p>请先刷新账本查看，避免重复记账。</p>')
+    editor({}, { file: body, warning: error.message + ' 可对照下方图片手动填写，保存时不留图。' })
   } finally {
     busy = false
   }
@@ -542,11 +546,7 @@ function exportCsv() {
 
 async function action(name, { key, id }, target) {
   if (name === 'dismiss') return feedback.replaceChildren()
-  if (name === 'close') {
-    sheet.close()
-    clearAttachment()
-    return
-  }
+  if (name === 'close') return sheet.close()
   if (busy || !data) return
   if (Object.hasOwn(tabs, name)) {
     page = name
@@ -705,14 +705,6 @@ async function submit(form) {
   }
   if (form.id === 'entry') {
     const id = form.dataset.id
-    if (attachment && !id) {
-      body.image = await new Promise((resolve, reject) => {
-        const reader = new FileReader()
-        reader.onload = () => resolve(reader.result.split(',')[1])
-        reader.onerror = () => reject(Error('无法读取图片'))
-        reader.readAsDataURL(attachment.file)
-      })
-    }
     const item = await request(id ? 'entries/' + id : 'entries', id ? 'PUT' : 'POST', body)
     await afterSave(item.id, id ? '已保存修改' : item.status === 'posted' ? '已入账' : '已记录待支付')
   }
@@ -735,7 +727,6 @@ document.addEventListener('submit', (event) => {
       if (button) button.disabled = false
     })
 })
-sheet.addEventListener('cancel', () => clearAttachment())
 sheet.addEventListener('click', (event) => {
   if (event.target === sheet && !busy) {
     const rect = sheet.getBoundingClientRect()
@@ -746,7 +737,6 @@ sheet.addEventListener('click', (event) => {
       event.clientY > rect.bottom
     ) {
       sheet.close()
-      clearAttachment()
     }
   }
 })

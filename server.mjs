@@ -234,9 +234,9 @@ export function createApp({
       return json(res, ledger.preferences)
     }
     if (method === 'POST' && path === '/api/entries') {
-      const { image, ...body } = parse(await read(req, 15 * 1024 * 1024))
-      const attachment = image && typeof image === 'string' ? photo(Buffer.from(image, 'base64')) : undefined
-      return json(res, ledger.insert(body, { image: attachment }), 201)
+      // Accept old clients' larger requests, but ignore photos on manual entries.
+      const body = parse(await read(req, 15 * 1024 * 1024))
+      return json(res, ledger.insert(body), 201)
     }
     const entry = path.match(/^\/api\/entries\/([a-f0-9-]+)(\/image)?$/)
     if (entry) {
